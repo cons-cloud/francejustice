@@ -14,6 +14,9 @@ urlpatterns = [
     # Universal proxy (auto-selects best available provider)
     path('universal/', views.universal_proxy, name='ai_universal_proxy'),
 
+    # Streaming proxy (SSE — tokens affichés au fur et à mesure)
+    path('stream/', views.stream_proxy, name='ai_stream_proxy'),
+
     # Python Algorithmic Legal & Contract Analysis
     path('analyze-case/', views.analyze_case_endpoint, name='ai_analyze_case'),
     path('analyze-contract/', views.analyze_contract_endpoint, name='ai_analyze_contract'),

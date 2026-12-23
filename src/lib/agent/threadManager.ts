@@ -1,4 +1,4 @@
-import type { AgentThread, AgentMessage, UserApiKeys } from './types';
+import type { AgentThread, UserApiKeys } from './types';
 import { supabase } from '../supabase';
 
 const THREADS_STORAGE_KEY = 'fj_ai_agent_threads_v1';

@@ -3,6 +3,7 @@ import { Search, Brain, FileText, Scale, Clock, ArrowRight, Sparkles } from 'luc
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/Card';
+import { legalSearch } from '../../lib/backendAI';
 
 interface SearchResult {
   id: number;
@@ -21,56 +22,28 @@ const LegalAISearch: React.FC = () => {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [aiExplanation, setAiExplanation] = useState('');
 
-  const mockResults: SearchResult[] = [
-    {
-      id: 1,
-      title: 'Article 1382 du Code civil - Responsabilité délictuelle',
-      type: 'article',
-      content: 'Tout fait quelconque de l\'homme, qui cause à autrui un dommage, oblige celui par la faute duquel il est arrivé à le réparer.',
-      relevance: 95,
-      source: 'Code civil',
-      date: '2024-01-15',
-      aiExplanation: 'Cet article établit le principe général de la responsabilité civile. Il signifie que toute personne qui cause un dommage à autrui par sa faute doit le réparer. C\'est la base du droit de la responsabilité en France.'
-    },
-    {
-      id: 2,
-      title: 'Jurisprudence - Harcèlement moral au travail',
-      type: 'jurisprudence',
-      content: 'Le harcèlement moral se caractérise par des agissements répétés qui ont pour objet ou pour effet une dégradation des conditions de travail...',
-      relevance: 88,
-      source: 'Cass. soc., 3 novembre 2010',
-      date: '2024-01-10',
-      aiExplanation: 'Cette jurisprudence précise que le harcèlement moral nécessite des agissements répétés ayant pour but de dégrader les conditions de travail. Il faut prouver l\'intention de nuire et la répétition des faits.'
-    }
-  ];
-
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
 
     setIsSearching(true);
-    
-    // Simulation d'une recherche IA
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    setResults(mockResults);
-    setAiExplanation(`
-      Basé sur votre recherche "${query}", voici les éléments juridiques pertinents :
+    setResults([]);
+    setAiExplanation('');
 
-      🔍 **Analyse IA** : Votre question touche au droit de la responsabilité civile et au harcèlement moral. 
-      
-      📚 **Concepts clés** :
-      - Responsabilité délictuelle (art. 1382 C. civ.)
-      - Harcèlement moral au travail
-      - Preuve de la faute et du dommage
-      
-      ⚖️ **Recommandations** :
-      - Conservez tous les éléments de preuve
-      - Documentez les faits avec précision
-      - Consultez un avocat spécialisé si nécessaire
-    `);
-    
-    setIsSearching(false);
+    try {
+      const res = await legalSearch(query.trim());
+      if (res.error) {
+        setAiExplanation(`La recherche IA a échoué : ${res.error}. Réessayez dans un instant.`);
+      } else {
+        setResults(res.results ?? []);
+        const providerNote = res.provider_used ? `\n\n*(Source : ${res.provider_used}${res.model_used ? ` / ${res.model_used}` : ''})*` : '';
+        setAiExplanation((res.explanation ?? '') + providerNote);
+      }
+    } catch (err) {
+      setAiExplanation(`Erreur lors de la recherche : ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsSearching(false);
+    }
   };
 
   const getTypeIcon = (type: string) => {

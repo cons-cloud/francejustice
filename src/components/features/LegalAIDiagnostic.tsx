@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   Sparkles, 
   FileText, 
-  Scale, 
   Volume2, 
   VolumeX, 
   Mic, 
@@ -10,7 +9,6 @@ import {
   Download, 
   RefreshCw, 
   ShieldCheck, 
-  Users, 
   Check, 
   PanelLeftClose, 
   PanelLeft, 
@@ -20,16 +18,9 @@ import {
   Trash2, 
   ChevronDown, 
   ChevronUp, 
-  FolderOpen, 
   X, 
-  Settings, 
   Cpu, 
-  Wrench, 
-  Layers, 
   Search, 
-  Building, 
-  FileCheck, 
-  PenTool, 
   BookmarkCheck,
   Zap,
   ArrowRight,
@@ -52,19 +43,16 @@ import { useToast } from '../../hooks/useToast';
 import { useAuth } from '../../hooks/useAuth';
 import CleanLegalText from '../ui/CleanLegalText';
 import { parseMultipleFiles } from '../../lib/documentParser';
-import { downloadWordDocument, downloadExcelSpreadsheet, downloadPowerPointPresentation } from '../../lib/universalFileGenerator';
+import { downloadWordDocument } from '../../lib/universalFileGenerator';
 
 // Agent Subsystem Imports
 import type { 
   AgentThread, 
   AgentMessage, 
-  AgentRun, 
   AgentRunStep, 
-  ToolCall, 
   UserApiKeys 
 } from '../../lib/agent/types';
 import { AVAILABLE_MODELS, AGENT_PERSONAS } from '../../lib/agent/config';
-import { AGENT_TOOL_DEFINITIONS } from '../../lib/agent/tools';
 import { executeAgentRun } from '../../lib/agent/engine';
 import { 
   loadAllThreads, 
@@ -93,6 +81,9 @@ const SpeechRecognition = typeof window !== 'undefined'
 interface LegalAIDiagnosticProps {
   roleMode?: 'citizen' | 'lawyer' | 'academic';
 }
+
+// Modal « Paramètres & Architecture » conservé dans le code mais masqué de l'interface.
+const SHOW_SETTINGS_MODAL = false;
 
 // Kept for backward compatibility
 export type ThreadMessage = AgentMessage;
@@ -154,7 +145,7 @@ export const LegalAIDiagnostic: React.FC<LegalAIDiagnosticProps> = ({ roleMode =
   // 5. Agent Run Lifecycle State
   const [isRunning, setIsRunning] = useState(false);
   const [currentRunStatus, setCurrentRunStatus] = useState<string | null>(null);
-  const [currentRunSteps, setCurrentRunSteps] = useState<AgentRunStep[]>([]);
+  const [, setCurrentRunSteps] = useState<AgentRunStep[]>([]);
   const [expandedTraceMsgId, setExpandedTraceMsgId] = useState<string | null>(null);
 
   // 6. Voice AI States
@@ -166,8 +157,8 @@ export const LegalAIDiagnostic: React.FC<LegalAIDiagnosticProps> = ({ roleMode =
 
   // 7. Electronic Signature State
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
-  const [signatureTargetContent, setSignatureTargetContent] = useState('');
-  const [signatureTargetTitle, setSignatureTargetTitle] = useState('');
+  const [signatureTargetContent] = useState('');
+  const [signatureTargetTitle] = useState('');
   const [feedbackMap, setFeedbackMap] = useState<Record<string, 'up' | 'down'>>({});
 
   // 8. Claude / ChatGPT / Gemini Parity States
@@ -201,78 +192,6 @@ export const LegalAIDiagnostic: React.FC<LegalAIDiagnosticProps> = ({ roleMode =
     setStreamingContent(null);
     setCurrentRunStatus(null);
     success("Génération interrompue.");
-  };
-
-  // 1-Click Message PDF Exporter
-  const downloadMessagePDF = (msg: AgentMessage, threadTitle?: string) => {
-    const printWin = window.open('', '_blank');
-    if (!printWin) {
-      toastError("Impossible d'ouvrir la fenêtre d'impression.");
-      return;
-    }
-    const currentModel = AVAILABLE_MODELS.find(m => m.id === selectedModelId) || AVAILABLE_MODELS[0];
-    const currentPersona = AGENT_PERSONAS.find(p => p.id === selectedPersonaId) || AGENT_PERSONAS[0];
-
-    const clean = msg.content
-      .replace(/^#{1,6}\s*(.*)$/gm, '<h3 style="color:#0891b2; margin-top:16px; margin-bottom:8px; font-size:12pt;">$1</h3>')
-      .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.*?)\*/g, '<em>$1</em>')
-      .replace(/\n\n/g, '<p style="margin-bottom:10px;"></p>')
-      .replace(/\n/g, '<br/>');
-
-    const html = `
-      <!DOCTYPE html>
-      <html lang="fr">
-      <head>
-        <meta charset="utf-8">
-        <title>Consultation Juridique - France Justice</title>
-        <style>
-          @page { size: A4; margin: 18mm; }
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; line-height: 1.6; font-size: 10.5pt; margin: 0; padding: 0; }
-          .header { border-bottom: 2px solid #0891b2; padding-bottom: 12px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-start; }
-          .brand { font-size: 16pt; font-weight: 800; color: #0891b2; text-transform: uppercase; }
-          .meta { font-size: 8.5pt; color: #64748b; text-align: right; }
-          .banner { background: #f0fdfa; border-left: 4px solid #0891b2; padding: 12px 16px; margin-bottom: 20px; border-radius: 6px; }
-          .title { font-weight: bold; font-size: 11pt; color: #0f766e; }
-          .content { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; }
-          .footer { margin-top: 30px; border-top: 1px solid #e2e8f0; padding-top: 12px; font-size: 8pt; color: #94a3b8; text-align: center; }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <div>
-            <div class="brand">France Justice • Consultation IA</div>
-            <div style="font-size: 9pt; color: #475569;">Acte &amp; Analyse Juridique Personnalisée</div>
-          </div>
-          <div class="meta">
-            Date : ${new Date().toLocaleDateString('fr-FR')} à ${msg.timestamp}<br>
-            Modèle : ${currentModel.name}<br>
-            Spécialité : ${currentPersona.name}
-          </div>
-        </div>
-        <div class="banner">
-          <div class="title">Dossier : ${threadTitle || 'Consultation Juridique'}</div>
-          <div style="font-size: 8.5pt; color: #64748b; margin-top: 4px;">Document officiel délivré par l'Agent IA France Justice sous contrôle de conformité.</div>
-        </div>
-        <div class="content">
-          ${clean}
-        </div>
-        <div class="footer">
-          France Justice • Plateforme Juridique Intelligente &amp; Indépendante • Conformité RGPD &amp; EU AI Act
-        </div>
-        <script>
-          window.onload = function() {
-            setTimeout(function() {
-              window.print();
-            }, 300);
-          };
-        </script>
-      </body>
-      </html>
-    `;
-    printWin.document.open();
-    printWin.document.write(html);
-    printWin.document.close();
   };
 
   // Share Conversation Handler
@@ -755,116 +674,6 @@ export const LegalAIDiagnostic: React.FC<LegalAIDiagnosticProps> = ({ roleMode =
         chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 80);
     }
-  };
-
-  // Export generated legal act / text as Word document (.doc)
-  const downloadAsWordDoc = (content: string, title?: string) => {
-    const clean = content.replace(/^#{1,6}\s*/gm, '').trim();
-    const docTitle = title || 'Document_Juridique_FranceJustice';
-    const blob = new Blob([
-      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${docTitle}</title></head><body style="font-family: Arial, sans-serif; font-size: 11pt; line-height: 1.6; color: #1e293b; padding: 25px;">
-      <div style="border-bottom: 2px solid #0891b2; padding-bottom: 10px; margin-bottom: 20px;">
-        <h2 style="color: #0891b2; margin: 0; text-transform: uppercase;">FRANCE JUSTICE • ACTE &amp; DOCUMENT OFFICIEL</h2>
-        <p style="font-size: 9pt; color: #64748b; margin-top: 4px;">Généré par l'Agent IA Juridique Autonome • Date : ${new Date().toLocaleDateString('fr-FR')}</p>
-      </div>
-      <div style="white-space: pre-wrap; font-family: 'Times New Roman', Times, serif; font-size: 12pt;">${clean}</div>
-      </body></html>`
-    ], { type: 'application/msword;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${docTitle.replace(/[^a-zA-Z0-9_-]/g, '_')}.doc`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    success("Document Word (.doc) prêt à être édité et signé !");
-  };
-
-  // PDF Export
-  const downloadThreadPDF = (thread: AgentThread) => {
-    const printWin = window.open('', '_blank');
-    if (!printWin) {
-      toastError("Impossible d'ouvrir la fenêtre d'impression.");
-      return;
-    }
-
-    const currentModel = AVAILABLE_MODELS.find(m => m.id === thread.modelId) || AVAILABLE_MODELS[0];
-    const currentPersona = AGENT_PERSONAS.find(p => p.id === thread.personaId) || AGENT_PERSONAS[0];
-
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html lang="fr">
-        <head>
-          <meta charset="utf-8">
-          <title>Dossier d'Audit Juridique IA - ${thread.title}</title>
-          <style>
-            @page { size: A4; margin: 15mm; }
-            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; line-height: 1.5; font-size: 10pt; margin: 0; padding: 0; }
-            .header { border-bottom: 2px solid #0891b2; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-start; }
-            .brand { font-size: 16pt; font-weight: 800; color: #0891b2; text-transform: uppercase; }
-            .meta { font-size: 8pt; color: #64748b; text-align: right; }
-            .title-box { background: #f0fdfa; border-left: 4px solid #0891b2; padding: 12px 16px; margin-bottom: 20px; border-radius: 6px; }
-            .badge { display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 8pt; font-weight: bold; background: #e0f2fe; color: #0369a1; margin-right: 6px; }
-            .msg { margin-bottom: 20px; padding: 12px; border-radius: 8px; page-break-inside: avoid; }
-            .msg-user { background: #f8fafc; border-left: 3px solid #64748b; }
-            .msg-assistant { background: #ffffff; border: 1px solid #e2e8f0; border-left: 3px solid #0891b2; }
-            .msg-role { font-size: 8.5pt; font-weight: bold; text-transform: uppercase; color: #0891b2; margin-bottom: 6px; }
-            .tools-box { background: #ecfeff; border: 1px dashed #06b6d4; padding: 8px 12px; border-radius: 6px; font-size: 8pt; margin-bottom: 10px; }
-            .footer { margin-top: 30px; border-top: 1px solid #e2e8f0; padding-top: 10px; font-size: 7.5pt; color: #94a3b8; text-align: center; }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <div>
-              <div class="brand">France Justice • Agent IA Juridique</div>
-              <div style="font-size: 8.5pt; color: #475569;">Audit d'Élite &amp; Traçabilité Contradictoire</div>
-            </div>
-            <div class="meta">
-              Date : ${new Date().toLocaleDateString('fr-FR')}<br>
-              Modèle : ${currentModel.name}<br>
-              Persona : ${currentPersona.name}
-            </div>
-          </div>
-
-          <div class="title-box">
-            <h2 style="margin: 0 0 6px 0; font-size: 13pt;">${thread.title}</h2>
-            <div>
-              <span class="badge">Session #${thread.id.slice(-6)}</span>
-              <span class="badge">${thread.messages.length} échange(s)</span>
-              ${thread.uploadedFiles.length > 0 ? `<span class="badge">${thread.uploadedFiles.length} document(s)</span>` : ''}
-            </div>
-          </div>
-
-          ${thread.messages.map(m => `
-            <div class="msg ${m.role === 'user' ? 'msg-user' : 'msg-assistant'}">
-              <div class="msg-role">${m.role === 'user' ? 'Demandeur / Utilisateur' : `Agent IA France Justice (${currentPersona.name})`} • ${m.timestamp}</div>
-              ${m.toolCalls && m.toolCalls.length > 0 ? `
-                <div class="tools-box">
-                  <strong>Outils exécutés pendant le Run :</strong>
-                  ${m.toolCalls.map(tc => `<span>• ${tc.toolName} (${tc.durationMs}ms)</span>`).join(' ')}
-                </div>
-              ` : ''}
-              <div style="white-space: pre-wrap; font-size: 9.5pt;">${m.content}</div>
-            </div>
-          `).join('')}
-
-          <div class="footer">
-            Conforme aux règles de déontologie juridique et au règlement européen sur l'Intelligence Artificielle (EU AI Act). Document certifié probant.
-          </div>
-
-          <script>
-            window.onload = function() {
-              setTimeout(function() { window.print(); }, 400);
-            };
-          </script>
-        </body>
-      </html>
-    `;
-
-    printWin.document.open();
-    printWin.document.write(htmlContent);
-    printWin.document.close();
   };
 
   const activeModelObj = AVAILABLE_MODELS.find(m => m.id === selectedModelId) || AVAILABLE_MODELS[0];
@@ -1874,7 +1683,7 @@ export const LegalAIDiagnostic: React.FC<LegalAIDiagnosticProps> = ({ roleMode =
       </div>
 
       {/* 3. SETTINGS & ARCHITECTURE MODAL (Préservé dans le code, masqué de l'interface) */}
-      {false && (
+      {SHOW_SETTINGS_MODAL && (
         <AgentSettingsModal
           isOpen={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}

@@ -1,7 +1,7 @@
 import { getAIConfig, updateAIConfig, subscribeToAIConfig, markKeyActive } from "../lib/aiKeyManager";
 import type { PlatformAIConfig } from "../lib/aiKeyManager";
 import React, { useState, useEffect } from 'react';
-import { Users, Shield, BarChart3, Settings, Database, RefreshCw, Mail, FileText, UserPlus, Edit, HelpCircle, PenTool, BookOpen, Plus, CreditCard, Trash2, Eye, EyeOff, Video, Menu, X, LogOut, Download, FileJson, FileSpreadsheet, Calendar, AlertCircle, Lock, KeyRound, Search } from 'lucide-react';
+import { Users, Shield, BarChart3, Database, RefreshCw, Mail, FileText, UserPlus, Edit, HelpCircle, PenTool, BookOpen, Plus, CreditCard, Trash2, Eye, EyeOff, Video, Menu, X, LogOut, Download, FileJson, FileSpreadsheet, Calendar, AlertCircle, Lock, KeyRound, Search } from 'lucide-react';
 import { DATA_RETENTION_SCHEDULE, DATABASE_SECURITY_INFO, getSecurityStatusBadge } from '../lib/dataSecurityUtils';
 import { cn } from '../lib/utils';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/Card';
@@ -228,6 +228,7 @@ const AdminDashboard: React.FC = () => {
       .subscribe();
 
     return () => {
+      unsubscribeAI();
       supabase.removeChannel(usersSub);
       supabase.removeChannel(messagesSub);
       supabase.removeChannel(docsSub);

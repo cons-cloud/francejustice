@@ -207,7 +207,7 @@ const JitsiMeeting: React.FC<JitsiMeetingProps> = ({
 
         videoConferenceLeft: () => onLeave(),
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+         
         errorOccurred: (event: { error: { name: string } }) => {
           console.error('Jitsi error:', event.error);
         },

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ShieldCheck, CheckCircle2, Lock, RefreshCw, AlertCircle, Sparkles, Scale, Fingerprint } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, RefreshCw, AlertCircle, Sparkles, Scale, Fingerprint } from 'lucide-react';
 
 interface SecurityCaptchaProps {
   onVerify: (isValid: boolean, token?: string) => void;

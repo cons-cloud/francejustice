@@ -6,9 +6,6 @@ import {
   FileText, 
   RotateCcw, 
   Download, 
-  Award, 
-  Calendar, 
-  Fingerprint, 
   CheckCircle2, 
   Lock 
 } from 'lucide-react';

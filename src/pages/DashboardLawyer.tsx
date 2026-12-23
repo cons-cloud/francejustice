@@ -817,7 +817,7 @@ const DashboardLawyer: React.FC = () => {
         payload.author_id = user.id;
       }
 
-      let { error } = await supabase.from('formations_just').insert([payload]);
+      const { error } = await supabase.from('formations_just').insert([payload]);
 
       if (error) {
         console.warn("First formation insert attempt failed, attempting fallback without author_id:", error);

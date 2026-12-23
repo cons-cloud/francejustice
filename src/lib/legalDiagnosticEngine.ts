@@ -287,13 +287,27 @@ Vous devez structurer votre réponse en 5 GRANDS PILIERS JURIDIQUES + UN PIPELIN
 RÉPONDEZ EXCLUSIVEMENT PAR UN OBJET JSON VALIDE SANS MARKDOWN NI BLOC DE TEXTE AUTOUR.
 `.trim();
 
-function generateMockHash(): string {
-  const chars = '0123456789abcdef';
-  let hash = 'SHA256-FJ-';
-  for (let i = 0; i < 40; i++) {
-    hash += chars[Math.floor(Math.random() * chars.length)];
+/**
+ * Empreinte cryptographique réelle (SHA-256 via Web Crypto) pour la preuve d'intégrité.
+ * Fallback : hachage FNV-1a déterministe si crypto.subtle est indisponible.
+ */
+async function generateIntegrityHash(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', data);
+      const hex = Array.from(new Uint8Array(digest))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+      return `SHA256-${hex.substring(0, 24).toUpperCase()}`;
+    }
+  } catch { /* contexte non sécurisé : fallback ci-dessous */ }
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < data.length; i++) {
+    h1 = Math.imul(h1 ^ data[i], 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ data[i], 0x85ebca6b) >>> 0;
   }
-  return hash;
+  return `FNV1A-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}-${data.length}B`;
 }
 
 export async function analyzeLegalCaseWithAI(
@@ -310,7 +324,7 @@ export async function analyzeLegalCaseWithAI(
     const now = new Date();
     const nowIso = now.toISOString();
     const nowStr = now.toLocaleDateString('fr-FR', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const mockIntegrityHash = generateMockHash();
+    const integrityHash = await generateIntegrityHash(`${caseTitle}|${userDescription}|${nowIso}`);
 
     return {
       caseTitle: "Accueil & Assistance Juridique",
@@ -363,7 +377,7 @@ export async function analyzeLegalCaseWithAI(
             timestamp: nowIso,
             action: "Connexion session",
             user: "Utilisateur",
-            hash: mockIntegrityHash,
+            hash: integrityHash,
             details: "Session d'échange juridique démarrée."
           }
         ],
@@ -443,7 +457,7 @@ export async function analyzeLegalCaseWithAI(
         },
         serialLitigationRisk: "Aucun",
         promptIntegrityProof: {
-          hash: mockIntegrityHash,
+          hash: integrityHash,
           sealedAt: nowStr,
           engineModel: "France Justice AI v4.0 (Gemini 1.5 / Claude / GPT-4o Class)"
         }
@@ -487,8 +501,6 @@ export async function analyzeLegalCaseWithAI(
   } catch (err) {
     console.warn("Failed to get conversational AI response:", err);
   }
-
-  const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY;
 
   const combinedPrompt = `
 ${SYSTEM_DIAGNOSTIC_PROMPT}
@@ -639,7 +651,9 @@ ${extractedDocumentsText || "Aucun document supplémentaire joint."}
   const title = caseTitle || "Analyse et Ingestion Approfondie de Dossier Juridique";
   const now = new Date();
   const nowIso = now.toISOString();
-  const mockIntegrityHash = generateMockHash();
+  const integrityHash = await generateIntegrityHash(
+    `${title}|${userDescription}|${extractedDocumentsText?.slice(0, 4000) ?? ''}|${uploadedFileNames.join(',')}|${nowIso}`
+  );
 
   const isLabor = /licenciement|salarié|employeur|prud|contrat de travail|cdi|cdd/i.test(`${caseTitle} ${userDescription}`);
   const isRealEstate = /bail|loyer|locataire|propriétaire|expulsion|copropriété|travaux/i.test(`${caseTitle} ${userDescription}`);
@@ -838,7 +852,7 @@ ${extractedDocumentsText || "Aucun document supplémentaire joint."}
       timestamp: now.toLocaleTimeString('fr-FR'),
       userAction: "Génération du rapport d'audit 5 Piliers & Certificat d'intégrité numérique",
       docReference: "Session FranceJustice Tribunal-Ready",
-      checksum: mockIntegrityHash,
+      checksum: integrityHash,
       status: "Horodaté"
     }
   ];
@@ -899,7 +913,7 @@ ${extractedDocumentsText || "Aucun document supplémentaire joint."}
 
   const realDateMatches = Array.from(new Set(
     (combinedContextText.match(/\b\d{1,2}(?:er)?\s+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)\s+\d{4}\b/gi) ||
-     combinedContextText.match(/\b\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4}\b/g) || [])
+     combinedContextText.match(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g) || [])
       .map(s => s.trim())
   )).slice(0, 5);
 
@@ -1178,7 +1192,7 @@ ${extractedDocumentsText || "Aucun document supplémentaire joint."}
       },
       serialLitigationRisk: "Modéré. Des similitudes typologiques existent avec des contentieux récurrents. Une convention de transaction type homologuée en justice est vivement préconisée.",
       promptIntegrityProof: {
-        hash: mockIntegrityHash,
+        hash: integrityHash,
         timestamp: nowIso,
         auditStandard: "Norme de conservation d'empreinte d'intégrité numérique pour constat de commissaire de justice (Article 1366 du Code Civil)",
         verifiableProofNote: "L'empreinte cryptographique ci-dessus garantit l'inviolabilité et l'antériorité des prompts, des pièces analysées et des résultats de l'IA FranceJustice."

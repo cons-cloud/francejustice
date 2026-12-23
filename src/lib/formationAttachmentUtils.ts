@@ -67,7 +67,7 @@ export const getFormationAttachments = (formation: any): FormationAttachment[] =
         const parsed = JSON.parse(trimmed);
         if (Array.isArray(parsed)) return parsed;
       }
-    } catch (e) {
+    } catch {
       // not JSON format
     }
     return [{

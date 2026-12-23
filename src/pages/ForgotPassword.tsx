@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -8,7 +8,6 @@ import { Mail, ShieldAlert, CheckCircle2, ArrowLeft, KeyRound } from 'lucide-rea
 import { useTranslation } from '../i18n';
 
 export const ForgotPasswordPage: React.FC = () => {
-  const navigate = useNavigate();
   const { t } = useTranslation();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);

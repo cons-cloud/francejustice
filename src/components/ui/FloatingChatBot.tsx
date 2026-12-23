@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   MessageSquare, X, Send, Sparkles, Scale, Mic, MicOff, Volume2, VolumeX, 
-  Copy, Check, Maximize2, Minimize2, ExternalLink, RefreshCw, User, ShieldCheck, 
-  Video, ArrowRight
+  Copy, Check, Maximize2, Minimize2, RefreshCw, User, ShieldCheck 
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
@@ -141,7 +140,7 @@ export const FloatingChatBot: React.FC = () => {
       };
 
       setMessages(prev => [...prev, assistantMsg]);
-    } catch (e) {
+    } catch {
       setMessages(prev => [
         ...prev,
         {

@@ -82,9 +82,6 @@ const MobileMenu: React.FC<MobileMenuProps> = ({
 
   if (typeof document === 'undefined') return null;
 
-  const isAiActive = ['/genia-l', '/generator'].includes(location.pathname);
-  const isOutilsActive = ['/services', '/classrooms'].includes(location.pathname);
-
   const mainNavItems = [
     { name: t('nav.home', 'Accueil'), href: '/', icon: Home },
     { name: 'Recherche & Codes', href: '/search', icon: Search },

@@ -20,8 +20,6 @@ import {
   Check,
   Volume2,
   VolumeX,
-  FileSpreadsheet,
-  Presentation,
   LayoutTemplate,
   Mic,
   MicOff
@@ -37,11 +35,7 @@ import { useTranslation } from '../i18n';
 import { useToast } from '../hooks/useToast';
 import ToastContainer from '../components/ui/ToastContainer';
 import { parseMultipleFiles } from '../lib/documentParser';
-import { 
-  downloadWordDocument, 
-  downloadExcelSpreadsheet, 
-  downloadPowerPointPresentation 
-} from '../lib/universalFileGenerator';
+import { downloadWordDocument } from '../lib/universalFileGenerator';
 
 const SpeechRecognition = typeof window !== 'undefined' 
   ? ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition) 

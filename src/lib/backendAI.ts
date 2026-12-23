@@ -223,6 +223,129 @@ export async function callDocumentProxy(
   }
 }
 
+export interface LegalSearchResponse {
+  status?: string;
+  explanation?: string;
+  results?: {
+    id: number;
+    title: string;
+    type: 'article' | 'jurisprudence' | 'doctrine';
+    content: string;
+    relevance: number;
+    source: string;
+    date: string;
+    aiExplanation?: string;
+  }[];
+  provider_used?: string;
+  model_used?: string;
+  error?: string;
+  is_fallback_trigger?: boolean;
+}
+
+export interface StreamOptions {
+  systemPrompt?: string;
+  preferredProvider?: 'groq' | 'gemini' | 'openai' | 'anthropic';
+  history?: { role: string; parts: { text: string }[] }[];
+  signal?: AbortSignal;
+  /** Called for every real token chunk received from the provider (SSE). */
+  onChunk?: (chunk: string, accumulated: string) => void;
+}
+
+/**
+ * Streaming universal proxy — POST /api/ai/stream/ (SSE).
+ * Feeds `onChunk` with real provider tokens as they arrive (ChatGPT/Claude style).
+ */
+export async function streamUniversalProxy(
+  prompt: string,
+  options: StreamOptions = {}
+): Promise<BackendAIResponse> {
+  const headers = await getAuthHeaders();
+  const timeout = AbortSignal.timeout(180000);
+  const combined = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+
+  const res = await fetch(`${BACKEND_BASE}/api/ai/stream/`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      prompt,
+      system_prompt: options.systemPrompt,
+      preferred_provider: options.preferredProvider ?? 'groq',
+      history: options.history ?? [],
+    }),
+    signal: combined,
+  });
+
+  if (!res.ok || !res.body) {
+    throw new Error(`[BackendAI] Stream HTTP ${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+  let providerUsed: string | undefined;
+  let modelUsed: string | undefined;
+  let streamError: string | undefined;
+  let sawDone = false;
+
+  const handlePayload = (payload: string) => {
+    try {
+      const obj = JSON.parse(payload);
+      if (typeof obj.delta === 'string' && obj.delta) {
+        fullText += obj.delta;
+        options.onChunk?.(obj.delta, fullText);
+      }
+      if (obj.provider_used) providerUsed = obj.provider_used;
+      if (obj.model_used) modelUsed = obj.model_used;
+      if (obj.error) streamError = obj.error;
+      if (obj.done) sawDone = true;
+    } catch { /* ligne SSE non-JSON ignorée */ }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf('\n\n')) >= 0) {
+        const eventBlock = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        for (const line of eventBlock.split('\n')) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('data:')) {
+            handlePayload(trimmed.slice(5).trim());
+          }
+        }
+        if (sawDone || streamError) break;
+      }
+      if (sawDone || streamError) break;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+
+  if (streamError) {
+    return { error: streamError, text: fullText || undefined, is_fallback_trigger: true };
+  }
+  if (!sawDone && !fullText) {
+    return { error: 'Flux IA terminé sans contenu', is_fallback_trigger: true };
+  }
+  return { text: fullText, provider_used: providerUsed, model_used: modelUsed, sources_web: [] };
+}
+
+/**
+ * Real legal search — backed by the Django `/api/legal/search/` endpoint
+ * which runs the LLM provider chain (Groq → Gemini → OpenAI → Anthropic).
+ */
+export async function legalSearch(query: string): Promise<LegalSearchResponse> {
+  try {
+    return await backendPost<LegalSearchResponse>('/api/legal/search/', { query });
+  } catch (e) {
+    return { error: String(e), is_fallback_trigger: true };
+  }
+}
+
 let _backendCheckCache: { available: boolean; timestamp: number } | null = null;
 
 /**

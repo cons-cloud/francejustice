@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { UserApiKeys } from '../../lib/agent/types';
-import { AVAILABLE_MODELS } from '../../lib/agent/config';
 import { AGENT_TOOL_DEFINITIONS } from '../../lib/agent/tools';
 import { useToast } from '../../hooks/useToast';
+
+// Panneau « architecture 5 piliers » conservé dans le code mais masqué de l'interface.
+const SHOW_ARCHITECTURE_PANEL = false;
 
 interface AgentSettingsModalProps {
   isOpen: boolean;
@@ -126,7 +128,7 @@ export const AgentSettingsModal: React.FC<AgentSettingsModalProps> = ({
         {/* Body Content */}
         <div className="p-6 overflow-y-auto flex-1 space-y-5 text-xs text-slate-700">
           {/* Architecture (Les 5 Piliers) - Préservé dans le code mais invisible sur l'interface */}
-          {false && (activeTab as string) === 'architecture' && (
+          {SHOW_ARCHITECTURE_PANEL && (activeTab as string) === 'architecture' && (
             <div className="space-y-4">
               <div className="p-4 rounded-2xl bg-cyan-50/70 border border-cyan-200 flex items-start gap-3">
                 <Info className="w-5 h-5 text-cyan-700 shrink-0 mt-0.5" />

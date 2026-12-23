@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Building2, UserCheck, Mail, Phone, MapPin, Search, X, Award, Briefcase, GraduationCap } from 'lucide-react';
+import { Building2, UserCheck, Mail, Phone, MapPin, Search, X, Award, Briefcase } from 'lucide-react';
 import { COURS_D_APPEL_LIST } from '../../lib/jurisdictions';
 import type { DataGouvAvocat } from '../../data/annuaireAvocatsFrance';
 import { getAnnuaireData } from '../../lib/avocatsDataGouvSync';

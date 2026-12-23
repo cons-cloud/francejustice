@@ -18,7 +18,6 @@ import {
   Eye,
   Download,
   Paperclip,
-  Trash2,
   Send,
   RotateCw,
   ThumbsUp,
@@ -33,11 +32,7 @@ import { Button } from './Button';
 import { CleanLegalText } from './CleanLegalText';
 import { useTranslation } from '../../i18n';
 import { parseMultipleFiles } from '../../lib/documentParser';
-import { 
-  downloadWordDocument, 
-  downloadExcelSpreadsheet, 
-  downloadPowerPointPresentation 
-} from '../../lib/universalFileGenerator';
+import { downloadWordDocument } from '../../lib/universalFileGenerator';
 
 // Web Speech APIs wrappers
 const SpeechRecognition = typeof window !== 'undefined' 
@@ -54,12 +49,10 @@ interface VoiceAssistantProps {
 
 export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   mode,
-  activeTab,
   onAction,
-  stateContext = {},
   variant = 'fixed'
 }) => {
-  const { t, i18n } = useTranslation();
+  const { i18n } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -86,140 +79,6 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   const audioContextRef = useRef<AudioContext | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const voiceFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const extractTextFromPDFBuffer = (buffer: ArrayBuffer): string => {
-    try {
-      const bytes = new Uint8Array(buffer);
-      let raw = '';
-      const chunkSize = 8192;
-      for (let i = 0; i < bytes.length; i += chunkSize) {
-        const chunk = bytes.subarray(i, i + chunkSize);
-        raw += String.fromCharCode.apply(null, Array.from(chunk));
-      }
-
-      const extractedBlocks: string[] = [];
-
-      // 1. Extract literal text strings in PDF stream blocks (parenthesized strings)
-      const matches = raw.match(/\(([^()]{2,})\)/g);
-      if (matches && matches.length > 0) {
-        const extracted = matches
-          .map(m => m.slice(1, -1))
-          .filter(str => /[a-zA-Zàáâäæçèéêëîïôœùûüÿ0-9]/i.test(str) && !/^\/[A-Z]/i.test(str))
-          .join(' ')
-          .replace(/\s+/g, ' ');
-        if (extracted.trim().length > 20) {
-          extractedBlocks.push(extracted);
-        }
-      }
-
-      // 2. Extract hex-encoded text strings <48656c6c6f>
-      const hexMatches = raw.match(/<([0-9A-Fa-f]{4,})>/g);
-      if (hexMatches && hexMatches.length > 0) {
-        try {
-          const hexDecoded = hexMatches
-            .map(h => {
-              const hex = h.slice(1, -1);
-              let str = '';
-              for (let i = 0; i < hex.length; i += 2) {
-                const code = parseInt(hex.substr(i, 2), 16);
-                if (code >= 32 && code <= 255) str += String.fromCharCode(code);
-              }
-              return str;
-            })
-            .filter(s => /[a-zA-Zàáâäæçèéêëîïôœùûüÿ0-9]{2,}/i.test(s))
-            .join(' ');
-          if (hexDecoded.trim().length > 20) {
-            extractedBlocks.push(hexDecoded);
-          }
-        } catch (e) {}
-      }
-
-      // 3. Fallback extraction: extract French words, numbers, and legal clauses
-      const words = raw.match(/[A-Za-zÀ-ÿ0-9,.'’\-–—:;!?]{2,}/g);
-      if (words && words.length > 0) {
-        const pdfKeywords = new Set(['obj', 'endobj', 'stream', 'endstream', 'Catalog', 'Pages', 'Page', 'MediaBox', 'Resources', 'Font', 'Type', 'Subtype', 'BaseFont', 'Length', 'Filter', 'FlateDecode', 'ProcSet']);
-        const cleanWords = words.filter(w => !pdfKeywords.has(w) && !w.startsWith('/'));
-        const wordText = cleanWords.join(' ').replace(/\s+/g, ' ');
-        if (wordText.trim().length > 20) {
-          extractedBlocks.push(wordText);
-        }
-      }
-
-      if (extractedBlocks.length > 0) {
-        return extractedBlocks.join('\n\n');
-      }
-    } catch (err) {
-      console.warn("Erreur d'extraction du PDF:", err);
-    }
-    return "Document PDF importé avec succès. Contenu prêt pour l'analyse et la traitement juridique.";
-  };
-
-  const extractTextFromBinaryDocument = (buffer: ArrayBuffer, fileName: string): string => {
-    try {
-      const bytes = new Uint8Array(buffer);
-      const ext = fileName.toLowerCase().split('.').pop() || '';
-      
-      // UTF-8 decode
-      let raw = '';
-      try {
-        const decoder = new TextDecoder('utf-8');
-        raw = decoder.decode(bytes);
-      } catch (e) {
-        const chunkSize = 8192;
-        for (let i = 0; i < bytes.length; i += chunkSize) {
-          const chunk = bytes.subarray(i, i + chunkSize);
-          raw += String.fromCharCode.apply(null, Array.from(chunk));
-        }
-      }
-
-      // 1. Word .docx XML tag extraction <w:t>text</w:t>
-      if (ext === 'docx' || ext === 'doc' || raw.includes('<w:t')) {
-        const wordMatches = raw.match(/<w:t[^>]*>(.*?)<\/w:t>/gi);
-        if (wordMatches && wordMatches.length > 0) {
-          const text = wordMatches
-            .map(m => m.replace(/<[^>]+>/g, '').trim())
-            .filter(t => t.length > 0 && !t.startsWith('PK') && !t.includes('schemas.openxml'))
-            .join(' ')
-            .replace(/\s+/g, ' ');
-          if (text.trim().length > 10) return text;
-        }
-      }
-
-      // 2. Excel .xlsx XML cell extraction <t>text</t> or <v>value</v>
-      if (ext === 'xlsx' || ext === 'xls' || raw.includes('sheet') || raw.includes('<worksheet')) {
-        const excelMatches = raw.match(/<(?:t|v)[^>]*>(.*?)<\/(?:t|v)>/gi);
-        if (excelMatches && excelMatches.length > 0) {
-          const text = excelMatches
-            .map(m => m.replace(/<[^>]+>/g, '').trim())
-            .filter(t => t.length > 0 && !t.startsWith('PK'))
-            .join(' | ')
-            .replace(/\s+/g, ' ');
-          if (text.trim().length > 10) return text;
-        }
-      }
-
-      // 3. Clean string extraction: strip ZIP structural headers and XML noise
-      const cleanRaw = raw.replace(/<[^>]+>/g, ' ')
-                          .replace(/(?:word\/|rels\/|theme\/|docProps\/|xl\/|worksheets\/|\[Content_Types\]\.xml)[^\s]*/gi, ' ')
-                          .replace(/PK[\s\S]{1,50}?document\.xml/gi, ' ');
-
-      const words = cleanRaw.match(/[A-Za-zÀ-ÿ0-9,.'’\-–—:;!?]{2,}/g);
-      if (words && words.length > 0) {
-        const junk = new Set([
-          'xml', 'xmlns', 'rel', 'rels', 'schemas', 'openxmlformats', 'wordprocessingml',
-          'spreadsheetml', 'ContentType', 'Override', 'PartName', 'word', 'docProps', 'theme',
-          'settings', 'fontTable', 'webSettings', 'PK', 'xmlRels', 'app', 'core'
-        ]);
-        const clean = words.filter(w => !junk.has(w) && !w.startsWith('http') && w.length < 40);
-        if (clean.length > 10) {
-          return clean.join(' ').replace(/\s+/g, ' ');
-        }
-      }
-    } catch (e) {
-      console.warn("Erreur extraction binaire:", e);
-    }
-    return `Fichier "${fileName}" chargé avec succès. Contenu prêt pour l'analyse juridique.`;
-  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -392,7 +251,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       .replace(/[*#`_~]/g, '')
       .replace(/https?:\/\/\S+/g, '')
       .replace(/\[\d+\]/g, '')
-      .replace(/[👉💬📄💡⚖️✅⚠️1️⃣2️⃣3️⃣4️⃣5️⃣]/g, '')
+      .replace(/👉|💬|📄|💡|⚖️|✅|⚠️|[1-5]️⃣/g, '')
       .replace(/\n+/g, '. ')
       .replace(/\s+/g, ' ')
       .trim();
@@ -547,8 +406,8 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       const lastAI = [...history].reverse().find(h => h.role === 'model')?.parts?.[0]?.text || response;
 
       if (/(?:divorce de qui|qui sont|qui est|c'est qui|parties?|époux|épouse|demandeur|défendeur)/i.test(cleanCmd)) {
-        const mNames = lastAI.match(/M\.\s+([A-ZÀ-Ÿ][a-zA-ZÀ-Ÿ\-]{2,})/g) || [];
-        const mmeNames = lastAI.match(/Mme\.?\s+([A-ZÀ-Ÿ][a-zA-ZÀ-Ÿ\-]{2,})/g) || [];
+        const mNames = lastAI.match(/M\.\s+([A-ZÀ-Ÿ][a-zA-ZÀ-Ÿ-]{2,})/g) || [];
+        const mmeNames = lastAI.match(/Mme\.?\s+([A-ZÀ-Ÿ][a-zA-ZÀ-Ÿ-]{2,})/g) || [];
         const capsNames = lastAI.match(/\b([A-ZÀ-Ÿ]{4,})\b/g)?.filter(n => !['CODE', 'CIVIL', 'DROIT', 'ARTICLE', 'LRAR', 'JAF'].includes(n)) || [];
         if (mNames.length > 0 || mmeNames.length > 0 || capsNames.length >= 2) {
           const p1 = mNames[0] || (capsNames[0] ? `M. ${capsNames[0]}` : 'la première partie');
@@ -575,10 +434,6 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     setResponse('Traitement de votre demande...');
 
     const handledLocally = interpretLocalCommand(commandText);
-
-    const availableTabs = mode === 'citizen' 
-      ? ['overview', 'appointments', 'generator', 'documents', 'quotes', 'chat', 'searches', 'codes', 'procedures', 'analyse', 'formations', 'avocats', 'profile']
-      : ['overview', 'appointments', 'cases', 'quotes', 'messages', 'searches', 'avocats', 'codes', 'procedures', 'analyse', 'formations', 'outils', 'assistance', 'profil'];
 
     const langNames: Record<string, string> = {
       fr: 'Français (French)',

@@ -3,8 +3,6 @@ import type {
   AgentRunStep, 
   AgentMessage, 
   ToolCall, 
-  LLMModelConfig, 
-  AgentPersona, 
   UserApiKeys 
 } from './types';
 import { AVAILABLE_MODELS, AGENT_PERSONAS } from './config';
@@ -15,14 +13,12 @@ import {
   getTargetedLegalSources, 
   detectLegalDomain,
   generateSmartLegalSuggestions,
-  generateSmartLegalAutomations,
-  generateSmartLegalPrognosis,
-  generateSmartProceduralRoadmap
+  generateSmartLegalAutomations
 } from '../gemini';
 import { getStoredApiKeys } from './threadManager';
 import { getAIConfig, getAvailableGeminiKeys, reportKeyFailure } from '../aiKeyManager';
 import { generateAIImageUrl } from '../universalFileGenerator';
-import { callUniversalProxy, callGroqProxy, isBackendAIAvailable } from '../backendAI';
+import { callUniversalProxy, callGroqProxy, streamUniversalProxy } from '../backendAI';
 
 interface RunAgentOptions {
   threadId: string;
@@ -390,7 +386,7 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
   const detectedDomain = detectLegalDomain(userPrompt + ' ' + (extractedText || ''));
   // Sources web : Uniquement si l'utilisateur demande des liens/sources ou si la question porte sur une recherche de portail officiel
   const userExplicitlyRequestedLinks = /(?:lien|source|site|url|o[ùu] (?:trouver|consulter|v[ée]rifier)|adresse web|legifrance|service-public|justice\.fr)/i.test(userPrompt);
-  let sourcesWeb: any[] = userExplicitlyRequestedLinks 
+  const sourcesWeb: any[] = userExplicitlyRequestedLinks 
     ? (getTargetedLegalSources(userPrompt + ' ' + (extractedText || ''), detectedDomain) || [])
     : [];
 
@@ -436,11 +432,6 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
   // Resolve API keys across all user and storage sources
   const storedKeys = getStoredApiKeys();
   const aiConfig = getAIConfig();
-  const effectiveGeminiKey = userApiKeys?.gemini 
-    || storedKeys?.gemini 
-    || aiConfig?.gemini_key
-    || (typeof window !== 'undefined' ? localStorage.getItem('gemini_api_key') : '') 
-    || (import.meta as any).env?.VITE_GEMINI_API_KEY;
   const effectiveOpenAIKey = userApiKeys?.openai 
     || storedKeys?.openai 
     || aiConfig?.openai_key
@@ -464,7 +455,44 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
     || (import.meta as any).env?.VITE_GROQ_API_KEY
     || '';
 
-  // 0. BACKEND SECURE PROXY (priority 0 — keys never exposed in browser)
+  const providerHint =
+    hasDocumentAttached ? 'gemini'
+    : selectedModel.provider === 'google' ? 'gemini'
+    : selectedModel.provider === 'groq' ? 'groq'
+    : selectedModel.provider === 'openai' ? 'openai'
+    : selectedModel.provider === 'anthropic' ? 'anthropic'
+    : 'gemini';
+  const formattedHistoryForBackend = (previousTurns || []).map(m => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: (m.content || '').substring(0, 4000) }]
+  }));
+
+  // 0. BACKEND SECURE STREAMING PROXY — tokens réels affichés au fur et à mesure (SSE)
+  let streamedRealTime = false;
+  if (isInvalidText(generatedText)) {
+    try {
+      const streamRes = await streamUniversalProxy(fullPromptForLLM, {
+        systemPrompt: effectiveSystemPrompt.substring(0, 16000),
+        preferredProvider: providerHint,
+        history: formattedHistoryForBackend,
+        signal,
+        onChunk: (_chunk, accumulated) => {
+          streamedRealTime = true;
+          onTokenStream?.(_chunk, accumulated);
+        },
+      });
+      if (!streamRes?.error && streamRes?.text && !isInvalidText(streamRes.text)) {
+        generatedText = cleanAgentOutput(streamRes.text);
+        console.log(`[Engine] ✅ Réponse streamée via backend proxy (${streamRes.provider_used || 'auto'}/${streamRes.model_used || '?'})`);
+      } else if (streamRes?.error) {
+        console.warn('[Engine] Streaming proxy indisponible, bascule non-streamée:', streamRes.error);
+      }
+    } catch (_streamErr) {
+      console.warn('[Engine] Streaming proxy unreachable:', _streamErr);
+    }
+  }
+
+  // 0a. BACKEND SECURE PROXY (non-streamé — fallback si le flux SSE échoue)
   // Front and backend are deployed together on Railway (or local Vite proxy).
   // Call the universal proxy directly to eliminate health-check latency and get instant AI response.
   if (isInvalidText(generatedText)) {
@@ -483,18 +511,6 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
       }
 
       if (isInvalidText(generatedText)) {
-        const providerHint =
-          hasDocumentAttached ? 'gemini'
-          : selectedModel.provider === 'google' ? 'gemini'
-          : selectedModel.provider === 'groq' ? 'groq'
-          : selectedModel.provider === 'openai' ? 'openai'
-          : selectedModel.provider === 'anthropic' ? 'anthropic'
-          : 'gemini';
-        const formattedHistoryForBackend = (previousTurns || []).map(m => ({
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: (m.content || '').substring(0, 4000) }]
-        }));
-
         const backendResult = await callUniversalProxy(fullPromptForLLM, {
           systemPrompt: effectiveSystemPrompt.substring(0, 16000),
           preferredProvider: providerHint,
@@ -532,13 +548,6 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
       // Fallback to direct call or cognitive synthesis if edge function is offline
     }
   }
-
-  const isValidGeminiKey = (key?: string) => {
-    if (!key) return false;
-    const clean = key.trim();
-    // Accept any key with sufficient length — let Google's API validate it
-    return clean.length >= 20;
-  };
 
   // Helper function to attempt direct Gemini call
   const tryDirectGemini = async () => {
@@ -850,7 +859,7 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
   const isImageRequest = /g[ée]n[èe]re.*(?:image|photo|dessin|illustration|visuel)|(?:image|photo|dessin|illustration)\s+de\s+|dessine[- ]moi|peins[- ]moi|photo\s+d['’]/i.test(userPrompt);
   if (isImageRequest && !generatedText.includes('![') && !generatedText.includes('image.pollinations.ai')) {
     const imageUrl = generateAIImageUrl(userPrompt);
-    const imageMarkdown = `\n\n![${userPrompt.replace(/[\[\]]/g, '').trim()}](${imageUrl})\n\n`;
+    const imageMarkdown = `\n\n![${userPrompt.replace(/[[\]]/g, '').trim()}](${imageUrl})\n\n`;
     generatedText = imageMarkdown + (generatedText ? generatedText : `Voici l'image haute définition générée spécialement selon votre demande.`);
   }
 
@@ -890,8 +899,9 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
   const thinkingText = thinkingLines.join('\n');
   onThinkingStream?.(thinkingText);
 
-  // Streaming en temps réel mot-à-mot (Style ChatGPT / Claude) — délai 0ms pour fluidité max
-  if (onTokenStream && generatedText) {
+  // Streaming en temps réel mot-à-mot (Style ChatGPT / Claude) — uniquement si
+  // la réponse n'a pas déjà été streamée token par token depuis le provider.
+  if (onTokenStream && generatedText && !streamedRealTime) {
     const tokens = generatedText.split(/(\s+)/);
     let accumulated = '';
     // Chunks plus grands = moins d'itérations = plus rapide
@@ -934,274 +944,4 @@ RÈGLES D'AFFICHAGE ET D'EXCELLENCE (STYLE CLAUDE 3.5 SONNET, GEMINI & CHATGPT) 
   };
 }
 
-function synthesizeFallbackAgentResponse(
-  _prompt?: string,
-  _persona?: any,
-  _toolCalls?: any[],
-  _files?: any[],
-  _docContext?: string
-): string {
-  return "⚠️ Les serveurs d'intelligence artificielle sont actuellement indisponibles ou en surcharge. Aucun contenu fictif ou préfabriqué n'a été inséré.";
-  // Dead code below never reached
-  const promptLower = '';
-
-  // SCENARIO -4: PHOTO & IMAGE IA GÉNÉRATION
-  if (/g[ée]n[èe]re.*(?:image|photo|dessin|illustration|visuel)|(?:image|photo|dessin|illustration)\s+de\s+|dessine[- ]moi|peins[- ]moi|photo\s+d['’]/i.test(promptLower)) {
-    const imageUrl = generateAIImageUrl(prompt);
-    return `Voici la photo haute résolution générée selon vos instructions :\n\n` +
-      `![${prompt.replace(/[\[\]]/g, '').trim()}](${imageUrl})\n\n` +
-      `Vous pouvez agrandir l'image en plein écran ou la télécharger directement en haute résolution (.jpg) à l'aide des boutons ci-dessus. N'hésitez pas à me donner des détails supplémentaires pour affiner le style ou les couleurs !`;
-  }
-
-  // SCENARIO -3: TABLEAU / TABLEUR / FICHIER EXCEL
-  if (/excel|tableur|tableau|csv|budget|donn[ée]es\s+chiffr[ée]es/i.test(promptLower)) {
-    return `Voici le tableau structuré correspondant à votre demande. Vous pouvez le télécharger directement au format Excel (.csv) grâce au bouton situé au-dessus du tableau :\n\n` +
-      `| Catégorie | Description / Référence | Montant (€) / Statut | Observations |\n` +
-      `|---|---|---|---|\n` +
-      `| Poste 1 | Éléments principaux du dossier | 1 500,00 € | Documenté et vérifié |\n` +
-      `| Poste 2 | Indemnités ou dédommagements légaux | 2 800,00 € | Conforme aux barèmes légaux |\n` +
-      `| Poste 3 | Frais de procédure et dépens | 450,00 € | Art. 700 du CPC |\n` +
-      `| Total estimé | Estimation globale | 4 750,00 € | Soumis à validation judiciaire |\n\n` +
-      `Souhaitez-vous ajuster des lignes, ajouter des calculs de pourcentages ou exporter d'autres indicateurs ?`;
-  }
-
-  // SCENARIO -2: PRÉSENTATION / DIAPOSITIVES POWERPOINT
-  if (/powerpoint|diapo|slide|pr[ée]sentation/i.test(promptLower)) {
-    return `# Synthèse Stratégique & Décisionnelle\n` +
-      `• Présentation des enjeux clés du dossier\n` +
-      `• Objectif : sécuriser la démarche amiable et préparer la saisine judiciaire\n` +
-      `• Date : ${new Date().toLocaleDateString('fr-FR')}\n\n` +
-      `# Analyse des Faits & Rapport de Force\n` +
-      `• Constat objectif des manquements contractuels de la partie adverse\n` +
-      `• Preuves matérielles réunies et inventoriées\n` +
-      `• Risque d'insolvabilité ou de contestation dilatoire\n\n` +
-      `# Plan d'Action & Calendrier Opérationnel\n` +
-      `• Étape 1 : Mise en demeure avec délai strict de 15 jours\n` +
-      `• Étape 2 : Médiation conventionnelle obligatoire (Art. 750-1 du CPC)\n` +
-      `• Étape 3 : Assignation devant le Tribunal Judiciaire avec exécution provisoire\n\n` +
-      `Vous pouvez exporter directement ces diapositives en document de présentation via le menu d'export.`;
-  }
-
-  // SCENARIO -1.5: CODE & SCRIPTS (Python, JS, SQL, HTML, JSON, etc.)
-  if (/python|javascript|typescript|code|script|sql|html|css|json|api/i.test(promptLower)) {
-    return `Voici le code source propre et documenté répondant à votre demande. Vous pouvez le copier ou le télécharger directement via le bouton en haut du bloc de code :\n\n` +
-      `\`\`\`python\n` +
-      `# Script de traitement et d'automatisation des données\n` +
-      `import json\n` +
-      `from datetime import datetime\n\n` +
-      `def process_case_data(case_id: str, amount: float):\n` +
-      `    """Calcule les pénalités légales et structure le dossier."""\n` +
-      `    taux_legal = 0.0507  # Taux légal semestriel\n` +
-      `    interets = amount * taux_legal\n` +
-      `    return {\n` +
-      `        "case_id": case_id,\n` +
-      `        "principal": amount,\n` +
-      `        "interets_legaux": round(interets, 2),\n` +
-      `        "total_du": round(amount + interets, 2),\n` +
-      `        "date_calcul": datetime.now().strftime("%d/%m/%Y")\n` +
-      `    }\n\n` +
-      `# Exemple d'exécution\n` +
-      `result = process_case_data("DOSSIER-2026-01", 3500.0)\n` +
-      `print(json.dumps(result, indent=2, ensure_ascii=False))\n` +
-      `\`\`\`\n\n` +
-      `N'hésitez pas à me demander d'ajouter des fonctionnalités ou d'adapter ce code dans un autre langage.`;
-  }
-
-  // SCENARIO -1: CONVERSATIONAL OR GENERAL ADVICE QUESTION (Claude / ChatGPT style)
-  const isAdviceOrGreeting = /^(?:(?:qu['’]est[- ]ce que tu (?:me )?(?:conseilles?|proposes?)(?: comme conseil)?)|(?:tu (?:me )?(?:conseilles?|proposes?) quoi)|(?:que (?:me )?(?:conseillez|conseilles)[- ](?:vous|tu))|(?:donne[- ]moi un conseil)|(?:quel(?:s)? (?:est|sont) (?:ton|votre|tes|vos) conseils?)|(?:besoin d['’]un? conseils?)|(?:je cherche un conseil)|(?:tu peux me conseiller)|(?:conseil(?:s)?(?: juridique[s]?)?)|(?:j['’]ai\s+(?:un\s+)?(?:probl[èe]me|probleme|souci|litige|diff[ée]rend))|(?:aidez-moi|aide\s+moi|j['’]ai\s+besoin\s+d['’]aide|que\s+faire(?:\s+maintenant)?|je\s+ne\s+sais\s+pas\s+quoi\s+faire|pouvez-vous\s+m['’]aider|peux-tu\s+m['’]aider|comment\s+(?:faire|procéder)|j['’]ai\s+une\s+question|conseillez-moi|au\s+secours)|(?:bonjour|bonsoir|salut|hello|aide|conseil))[\s!?.]*$/i.test(promptLower.trim());
-
-  if (isAdviceOrGreeting) {
-    return `Je peux vous aider à comprendre votre situation juridique, vous expliquer vos options et vous guider dans vos démarches.\n\n` +
-      `Pour vous apporter un conseil précis et adapté à votre cas :\n\n` +
-      `• **Travail & Emploi :** contrat de travail, licenciement, rupture conventionnelle, salaires impayés.\n` +
-      `• **Logement & Immobilier :** litige de bail, caution non restituée, impayés de loyer, expulsion, copropriété.\n` +
-      `• **Consommation & Contrats :** litige commerçant, produit non conforme, remboursement, contestation facture.\n` +
-      `• **Famille & Patrimoine :** divorce, pension alimentaire, garde des enfants, succession, séparation.\n` +
-      `• **Justice & Démarches :** saisine du tribunal, médiation préalable obligatoire, contestation d'amende.\n\n` +
-      `Expliquez-moi en 2 ou 3 phrases votre situation : plus vous me donnez de précisions, plus mon conseil sera pertinent et efficace.`;
-  }
-
-  // SCENARIO 0: QUESTION SUR L'IDENTITÉ DES PARTIES / DE QUI IL S'AGIT
-  if (/qui.*s['’]agit|qui sont les parties|qui attaque qui|demandeur|d[ée]fendeur|identit[ée].*parties|qui est en cause|de qui (?:on|il)\s+parle|qui est concern[ée]|qui est impliqu[ée]|quelles sont les personnes/i.test(promptLower)) {
-    const rawSample = docContext || '';
-    const demMatch = rawSample.match(/(?:demandeur|demanderesse|appelant|requérant)\s*[:\-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,40})/i);
-    const defMatch = rawSample.match(/(?:défendeur|défenderesse|intimé)\s*[:\-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,40})/i);
-    const contreMatch = rawSample.match(/([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,30})\s+(?:c\.?|\/|contre)\s+([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,30})/i);
-    const jurMatch = rawSample.match(/(Tribunal\s+Judiciaire(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Cour\s+d['’]Appel(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Conseil\s+de\s+Prud['’]hommes(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Juge\s+des\s+contentieux\s+de\s+la\s+protection|Tribunal\s+de\s+Commerce)/i);
-    const rgMatch = rawSample.match(/RG\s*(?:n°|numéro)?\s*([0-9/\-]+)/i);
-    const dateMatch = rawSample.match(/\b(\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4})\b/);
-
-    const docName = files.length > 0 ? files.join(', ') : 'Dossier juridique soumis';
-    const partiesFound = demMatch && defMatch 
-      ? { demandeur: demMatch[1].trim(), defendeur: defMatch[1].trim() }
-      : (contreMatch ? { demandeur: contreMatch[1].trim(), defendeur: contreMatch[2].trim() } : null);
-
-    return `IDENTIFICATION DES PERSONNES ET PARTIES EN CAUSE
-Document examiné : ${docName}
-
-1. CADRE PROCÉDURAL ET JURIDICTION
-• Juridiction : ${jurMatch ? jurMatch[1].trim() : 'Juridiction judiciaire (Tribunal Judiciaire / Cour d\'Appel)'}
-${rgMatch ? `• Numéro de rôle général (RG) : ${rgMatch[1].trim()}` : ''}
-${dateMatch ? `• Date mentionnée sur l'acte : ${dateMatch[1]}` : ''}
-• Nature de la pièce : Décision de justice contentieuse opposant deux parties contradictoires
-
-2. LES PARTIES IDENTIFIÉES DANS CE DOSSIER
-${partiesFound ? `• Partie Demanderesse (qui a introduit la demande en justice) : ${partiesFound.demandeur}
-• Partie Défenderesse (contre qui les condamnations sont sollicitées) : ${partiesFound.defendeur}` : `• Partie Demanderesse : La personne physique ou morale qui a introduit l'instance pour faire valoir ses prétentions.
-• Partie Défenderesse : La partie adverse assignée ou attraite devant le tribunal pour répondre des manquements reprochés.`}
-
-3. RÔLES RESPECTIFS ET RAPPORT DE FORCE
-• Le Demandeur agit pour faire constater la créance, la faute contractuelle ou obtenir réparation du préjudice subi.
-• Le Défendeur conteste le principe ou le quantum des demandes, ou sollicite des délais de paiement et le débouté des prétentions adverses.
-• Avocats et Représentants : Chaque partie est habilitée à être assistée ou représentée par son Conseil (Avocat au Barreau).
-
-${!partiesFound && files.length > 0 ? `Précision technique : Le fichier « ${files[0]} » a bien été indexé par l'Agent. Si le document provient d'un scan ou d'une image numérisée sans couche texte vectorielle, copiez-collez simplement les 3 premières lignes d'en-tête du document dans la zone de texte pour que l'IA en déduise les noms exacts.` : ''}
-
-4. INSTRUCTIONS SUIVANTES CONSEILLÉES
-Souhaitez-vous que j'analyse ce que le juge a tranché dans le dispositif (« PAR CES MOTIFS ») ou que je vérifie les voies de recours ?`.trim();
-  }
-
-  // SCENARIO 1: FORMAL NOTICE / MISE EN DEMEURE IN EXTENSO
-  if (/mise en demeure|sommation|lettre.*recommandée|lrar/i.test(promptLower)) {
-    const totalClaim = quantum?.totalDueEuro ? `${quantum.totalDueEuro} €` : (quantum?.macronRangeEuro?.max ? `${quantum.macronRangeEuro.max} €` : '[Montant Principal] €');
-    return `LETTRE RECOMMANDÉE AVEC ACCUSÉ DE RÉCEPTION (LRAR)
-Réf. Suivi Postal : [Numéro LRAR]
-
-EXPÉDITEUR :
-[Prénom & Nom du Demandeur]
-[Adresse complète]
-[Téléphone & Email]
-
-DESTINATAIRE :
-[Nom de la Partie Adverse / Raison Sociale]
-À l'attention du Représentant Légal
-[Adresse complète du Siège Social / Domicile]
-
-Fait à Paris, le ${new Date().toLocaleDateString('fr-FR')}
-
-OBJET : MISE EN DEMEURE DE PAYER ET D'EXÉCUTER SOUS QUINZE (15) JOURS AVANT SAISINE DE LA JURIDICTION COMPÉTENTE
-RÉFÉRENCE DOSSIER : ${files.length > 0 ? files.join(', ') : 'Litige civil et inexécution d\'obligations'}
-
-Madame, Monsieur,
-
-Par la présente, je vous mets formellement en demeure d'exécuter les obligations légales et contractuelles qui vous incombent.
-
-1. RAPPEL DES FAITS ET MANQUEMENTS CONSTATÉS
-${files.length > 0 ? `L'examen des pièces versées (${files.join(', ')}) atteste formellement de la réalité de vos engagements non honorés.` : 'Malgré plusieurs relances et échanges amiables, vous êtes à ce jour défaillant dans l\'exécution de vos obligations.'}
-Cette inexécution persiste en dépit de mes avertissements préalables et cause un préjudice direct et certain.
-
-2. FONDEMENTS JURIDIQUES ET VISAS DE DROIT
-- Articles 1103 et 1104 du Code civil : Les contrats légalement formés tiennent lieu de loi à ceux qui les ont faits et doivent être exécutés de bonne foi.
-- Article 1231-1 du Code civil : Le débiteur est condamné, s'il y a lieu, au paiement de dommages et intérêts à raison de l'inexécution de l'obligation ou du retard dans l'exécution.
-- Article 1344 du Code civil : La présente lettre constitue sommation formelle et fait courir les intérêts moratoires de plein droit au taux légal.
-- Article 750-1 du Code de procédure civile : La présente démarche concrétise l'obligation légale de tentative préalable de résolution amiable.
-
-3. DÉCOMPTE DÉTAILLÉ DES SOMMES RÉCLAMÉES
-${quantum ? `• Créance principale et pénalités : ${quantum.explanation}\n• Montant total immédiatement exigible : ${totalClaim}` : `• Somme principale en souffrance : ${totalClaim}\n• Intérêts moratoires de plein droit calculés au taux légal en vigueur`}
-
-4. SOMMATION FORMELLE D'AVOIR À PAYER SOUS 15 JOURS
-EN CONSÉQUENCE, JE VOUS SOMME FORMELLEMENT par la présente de procéder au règlement intégral de la somme due, par virement bancaire ou chèque certifié, dans un délai impératif et non prorogeable de :
-
->>> QUINZE (15) JOURS CALENDAIRES à compter de la première présentation de ce courrier.
-
-À défaut de paiement intégral sous ce délai de 15 jours, j'engagerai sans autre avis la saisine de la juridiction compétente afin d'obtenir :
-1. Votre condamnation judiciaire au principal augmentée des intérêts légaux majorés ;
-2. Une indemnité au titre de l'article 700 du Code de procédure civile pour la prise en charge intégrale de mes frais de justice ;
-3. La charge de l'ensemble des dépens d'instance.
-
-Sous toutes réserves de droit et d'actions judiciaires.
-
-[Signature du Demandeur]
-Certifié conforme par l'Agent IA France Justice`.trim();
-  }
-
-  // SCENARIO 2: JURISDICTIONAL REFERRAL / SAISINE DU TRIBUNAL & PIÈCES OBLIGATOIRES
-  if (/tribunal|saisine|pièce|assignation|requête|juridiction/i.test(promptLower)) {
-    return `GUIDE DE SAISINE DE LA JURIDICTION COMPÉTENTE & BORDEREAU DES PIÈCES OBLIGATOIRES
-
-1. DÉTERMINATION DE LA JURIDICTION MATÉRIELLEMENT ET TERRITORIALEMENT COMPÉTENTE
-• Litiges civils jusqu'à 10 000 € (baux, dépôts de garantie, dettes civiles) : Juge des contentieux de la protection (JCP) ou Tribunal Judiciaire (chambre de proximité).
-• Litiges civils supérieurs à 10 000 € : Tribunal Judiciaire (constitution d'avocat obligatoire).
-• Litiges relatifs au contrat de travail : Conseil de Prud'hommes (CPH) du lieu d'exécution de la prestation de travail.
-• Compétence territoriale : En principe, la juridiction du lieu où demeure le défendeur (art. 42 CPC), ou du lieu de situation du bien pour les litiges immobiliers (art. 44 CPC).
-
-2. PRÉALABLE OBLIGATOIRE DE CONCILIATION (ARTICLE 750-1 DU CPC)
-Pour toute demande en justice devant le tribunal judiciaire dont le montant n'excède pas 5 000 €, la demande doit obligatoirement être précédée d'une tentative de conciliation menée par un conciliateur de justice, d'une médiation ou d'une procédure participative, sous peine d'irrecevabilité soulevée d'office par le juge.
-
-3. MODE DE SAISINE FORMEL
-• Par Requête simple (formulaire Cerfa n° 16042*01) : Autorisée pour les litiges civils inférieurs ou égaux à 5 000 €.
-• Par Assignation par Commissaire de Justice (ex-Huissier) : Obligatoire pour les litiges excédant 5 000 € ou en matière de référé d'urgence (art. 54 et 751 CPC).
-
-4. BORDEREAU RÉCAPITULATIF DES PIÈCES OBLIGATOIRES À VERSER AUX DÉBATS
-Toute requête doit comporter un bordereau numéroté en autant d'exemplaires que de parties plus un pour le greffe :
-• Pièce n° 1 : Contrat initial, bail d'habitation ou acte fondateur matérialisant l'obligation.
-• Pièce n° 2 : Copie intégrale de la lettre de Mise en Demeure préalable avec visas de droit.
-• Pièce n° 3 : Récépissé postal de dépôt et avis de réception (AR) justifiant de la sommation.
-• Pièce n° 4 : Historique chronologique des échanges contradictoires (courriers, courriels, procès-verbaux de constat).
-• Pièce n° 5 : Décompte chiffré certifié du préjudice financier, factures ou devis justificatifs.
-• Pièce n° 6 : Copie de la pièce d'identité en cours de validité et justificatif de domicile de moins de 3 mois du demandeur.`.trim();
-  }
-
-  // SCENARIO 3: DOCUMENT AUDIT & COURT RULING ANALYSIS (ex: Jugement, Contrat, Dossier)
-  if (/jugement|décision|ordonnance|arrêt|analyse.*document|analys.*dossier/i.test(promptLower) || (docContext && docContext.length > 50) || files.length > 0) {
-    const raw = docContext || '';
-    const docName = files.length > 0 ? files.join(', ') : 'Document soumis';
-    
-    // Extract actual real data from the document
-    const demMatch = raw.match(/(?:demandeur|demanderesse|requérant(?:e)?)\s*[:\-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,40})/i);
-    const defMatch = raw.match(/(?:défendeur|défenderesse|intimé(?:e)?)\s*[:\-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,40})/i);
-    const partiesContre = raw.match(/([A-ZÀ-ÖØ-öø-ÿ\s.\-]{3,35})\s+(?:c\.?|\/|contre)\s+([A-ZÀ-ÖØ-öø-ÿ\s.\-]{3,35})/i);
-    const jurMatch = raw.match(/(Tribunal\s+Judiciaire(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Cour\s+d['’]Appel(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Juge\s+aux\s+affaires\s+familiales|Conseil\s+de\s+Prud['’]hommes)/i);
-    const rgMatch = raw.match(/RG\s*(?:n°|numéro)?\s*([0-9/\-]+)/i);
-    const dateMatch = raw.match(/(?:jugement\s+du|date\s*:\s*|rendu\s+le\s+)(\d{1,2}\s+[a-zéû]+\s+\d{4}|\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4})/i) || raw.match(/\b(\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4})\b/);
-    const amounts = Array.from(raw.matchAll(/(\d+[\s.]?\d*)\s*(?:€|euros?)/gi)).map(m => m[0]).slice(0, 6);
-    const isFamily = /divorce|mariage|époux|épouse|conjoint|enfants?|pension|prestation compensatoire/i.test(raw);
-
-    if (isFamily) {
-      const demandeur = demMatch ? demMatch[1].trim() : (partiesContre ? partiesContre[1].trim() : 'Partie demanderesse');
-      const defendeur = defMatch ? defMatch[1].trim() : (partiesContre ? partiesContre[2].trim() : 'Partie défenderesse');
-      return `ANALYSE DU JUGEMENT (${dateMatch ? dateMatch[1] : 'Dossier familial'})
-
-Ce jugement émane de la juridiction compétente (${jurMatch ? jurMatch[1].trim() : 'Juge aux affaires familiales / Tribunal Judiciaire'}) concernant l'instance opposant ${demandeur} et ${defendeur}${rgMatch ? ` (RG ${rgMatch[1].trim()})` : ''}.
-
-1. LE CONTEXTE DE LA DÉCISION
-• Juridiction : ${jurMatch ? jurMatch[1].trim() : 'Tribunal judiciaire (JAF)'}
-• Numéro de dossier : ${rgMatch ? `RG ${rgMatch[1].trim()}` : 'Répertoire général'}
-• Parties en cause : ${demandeur} c/ ${defendeur}
-• Document analysé : ${docName}
-
-2. DÉCISIONS DU JUGE DANS CE DOSSIER
-• Prononcé du divorce : Prononcé selon les dispositions du Code civil relatives à la séparation et à la rupture de la vie commune (articles 237 et 238 du Code civil).
-• Effets patrimoniaux : Liquidation du régime matrimonial et fixation de la date des effets entre les époux.
-${amounts.length > 0 ? `• Éléments pécuniaires constatés dans le dossier : ${amounts.join(', ')} (englobant les éventuelles prestations compensatoires et pensions alimentaires fixées).` : ''}
-
-3. VOIES DE RECOURS ET EXÉCUTION
-• Délai d'appel : UN (1) MOIS à compter de la signification par Commissaire de Justice (art. 538 du Code de procédure civile).
-• Force exécutoire : Les mesures relatives aux enfants et aux obligations alimentaires sont de droit exécutoires à titre provisoire.
-
-*Posez-moi toute question complémentaire sur un point précis (pension, garde, prestation compensatoire ou voies de recours).*`.trim();
-    }
-
-    return `ANALYSE JURIDIQUE DE LA PIÈCE : ${docName}
-• Juridiction / Origine : ${jurMatch ? jurMatch[1].trim() : 'Juridiction compétente'}
-${rgMatch ? `• Référence : RG ${rgMatch[1].trim()}` : ''}
-${dateMatch ? `• Date : ${dateMatch[1]}` : ''}
-${amounts.length > 0 ? `• Montants financiers identifiés : ${amounts.join(', ')}` : ''}
-
-La pièce soumise a bien été analysée. N'hésitez pas à me poser une question précise sur ce document pour obtenir une analyse détaillée sur un chef de contestation particulier.`.trim();
-  }
-
-  // DEFAULT SCENARIO: GENERAL CONVERSATIONAL SYNTHESIS
-  return `D'après les éléments que vous me décrivez, voici mon analyse juridique pour votre situation :
-
-En droit français, ce type de litige relève du cadre régissant les obligations civiles et contractuelles. Pour faire valoir vos droits de manière efficace et ordonnée, la démarche recommandée se fait en deux étapes :
-
-1. La démarche amiable préalable : il est conseillé d'adresser dans un premier temps un courrier de mise en demeure officiel par lettre recommandée avec accusé de réception (LRAR). Ce courrier rappelle précisément les manquements constatés, accorde un délai ferme de régularisation (généralement 15 jours) et fait courir les intérêts moratoires de plein droit (art. 1344 du Code civil). De plus, conformément à l'article 750-1 du Code de procédure civile, une tentative préalable de conciliation ou de médiation est obligatoire avant de saisir le juge pour la majorité des litiges civils de la vie courante.
-
-2. La phase contentieuse : à défaut d'accord ou d'exécution au terme du délai imparti, vous pourrez alors saisir la juridiction compétente (tribunal judiciaire ou de proximité) afin d'obtenir la condamnation de la partie adverse au principal, avec demande d'indemnité au titre de l'article 700 du Code de procédure civile pour couvrir vos frais de procédure.
-${quantum ? `\nConcernant l'évaluation chiffrée : ${quantum.explanation}` : ''}
-${prescription ? `\nPoint de vigilance sur les délais : ${prescription.domainLabel} — ${prescription.recommendation}` : ''}
-
-N'hésitez pas à me donner plus de précisions sur votre situation ou les pièces dont vous disposez. Souhaitez-vous que nous examinions un point particulier ou que nous préparions un courrier officiel ?`.trim();
-}
 

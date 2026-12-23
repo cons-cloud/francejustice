@@ -8,8 +8,6 @@ import {
   LogOut, 
   ChevronDown, 
   Check, 
-  Lock, 
-  Shield,
   Sliders
 } from 'lucide-react';
 import { Button } from './Button';
@@ -32,7 +30,7 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({
   roleMode = 'citizen',
   className = ''
 }) => {
-  const { success, warning } = useToast();
+  const { success } = useToast();
 
   // Load preferred duration or default to 15 minutes for high-security compliance
   const [durationMinutes, setDurationMinutes] = useState<number>(() => {

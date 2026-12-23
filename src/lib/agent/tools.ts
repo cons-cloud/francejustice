@@ -402,11 +402,11 @@ export async function executeAgentTool(toolName: string, input: Record<string, a
         const hasJudgment = /jugement|ordonnance|décision|arrêt|tribunal|cour d'appel/i.test(textSample);
 
         // Real entity extraction from document stream
-        const demandeurMatch = textSample.match(/(?:demandeur|demanderesse|appelant|requérant)\s*[:\-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,40})/i);
-        const defendeurMatch = textSample.match(/(?:défendeur|défenderesse|intimé)\s*[:\-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,40})/i);
-        const contreMatch = textSample.match(/([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,30})\s+(?:c\.?|\/|contre)\s+([A-Za-zÀ-ÖØ-öø-ÿ\s.\-]{3,30})/i);
-        const jurMatch = textSample.match(/(Tribunal\s+Judiciaire(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Cour\s+d['’]Appel(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Conseil\s+de\s+Prud['’]hommes(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ\-]+)?|Juge\s+des\s+contentieux\s+de\s+la\s+protection|Tribunal\s+de\s+Commerce)/i);
-        const rgMatch = textSample.match(/RG\s*(?:n°|numéro)?\s*([0-9/\-]+)/i);
+        const demandeurMatch = textSample.match(/(?:demandeur|demanderesse|appelant|requérant)\s*[:-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.-]{3,40})/i);
+        const defendeurMatch = textSample.match(/(?:défendeur|défenderesse|intimé)\s*[:-]?\s*([A-Za-zÀ-ÖØ-öø-ÿ\s.-]{3,40})/i);
+        const contreMatch = textSample.match(/([A-Za-zÀ-ÖØ-öø-ÿ\s.-]{3,30})\s+(?:c\.?|\/|contre)\s+([A-Za-zÀ-ÖØ-öø-ÿ\s.-]{3,30})/i);
+        const jurMatch = textSample.match(/(Tribunal\s+Judiciaire(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ-]+)?|Cour\s+d['’]Appel(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ-]+)?|Conseil\s+de\s+Prud['’]hommes(?:\s+de\s+[A-Za-zÀ-ÖØ-öø-ÿ-]+)?|Juge\s+des\s+contentieux\s+de\s+la\s+protection|Tribunal\s+de\s+Commerce)/i);
+        const rgMatch = textSample.match(/RG\s*(?:n°|numéro)?\s*([0-9/-]+)/i);
         const amounts = Array.from(textSample.matchAll(/(\d+[\s.]?\d*)\s*(?:€|euros?)/gi)).map(m => m[0]).slice(0, 5);
 
         const extractedParties = demandeurMatch && defendeurMatch 
@@ -432,7 +432,6 @@ export async function executeAgentTool(toolName: string, input: Record<string, a
 
       case 'generate_legal_act': {
         const actType = input.actType || 'mise_en_demeure';
-        const claim = input.claimAmount ? `${input.claimAmount} €` : '[Montant en principal] €';
         const days = input.deadlineDays || 15;
 
         result = {

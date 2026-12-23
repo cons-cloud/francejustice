@@ -32,9 +32,7 @@ import {
   Pencil,
   Maximize2,
   Minimize2,
-  LayoutTemplate,
-  FileSpreadsheet,
-  Presentation
+  LayoutTemplate
 } from 'lucide-react';
 import { useToast } from '../hooks/useToast';
 import ToastContainer from '../components/ui/ToastContainer';
@@ -52,11 +50,7 @@ import {
   formatDocumentsForPrompt, 
   type ParsedDocument 
 } from '../lib/documentParser';
-import { 
-  downloadWordDocument, 
-  downloadExcelSpreadsheet, 
-  downloadPowerPointPresentation 
-} from '../lib/universalFileGenerator';
+import { downloadWordDocument } from '../lib/universalFileGenerator';
 
 const SpeechRecognition = typeof window !== 'undefined' 
   ? ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition) 
@@ -126,7 +120,7 @@ const AssistantPage: React.FC<{ embedded?: boolean }> = ({ embedded: _embedded =
         recognition.start();
         recognitionRef.current = recognition;
         setIsListening(true);
-      } catch (e) {
+      } catch {
         setIsListening(false);
       }
     }

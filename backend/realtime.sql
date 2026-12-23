@@ -1,24 +1,32 @@
--- ADD MISSING TABLES TO SUPABASE REALTIME PUBLICATION
+-- REALTIME SYNC — France Justice
+-- Garantit que TOUTES les tables publiques sont publiées dans supabase_realtime
+-- et en REPLICA IDENTITY FULL (requis pour recevoir old_record / UPDATE/DELETE).
+-- Couvre notamment toutes les tables *_just et les tables legacy
+-- (notifications, profiles, appointments) utilisées par les subscriptions
+-- postgres_changes du frontend.
 
-DO $$ 
+DO $$
+DECLARE
+    tab text;
 BEGIN
-    -- Add documents table
-    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'documents') THEN
-        ALTER PUBLICATION supabase_realtime ADD TABLE public.documents;
-    END IF;
-
-    -- Add search_history table
-    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'search_history') THEN
-        ALTER PUBLICATION supabase_realtime ADD TABLE public.search_history;
-    END IF;
-    
-    -- Ensure profiles is added (just in case they missed schema.sql partially)
-    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'profiles') THEN
-        ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles;
-    END IF;
-    
-    -- Ensure lawyers is added
-    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'lawyers') THEN
-        ALTER PUBLICATION supabase_realtime ADD TABLE public.lawyers;
-    END IF;
+    FOR tab IN SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'
+    LOOP
+        BEGIN
+            EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL', tab);
+        EXCEPTION WHEN others THEN
+            -- Table sans PK ou contrainte : on ignore REPLICA IDENTITY
+            NULL;
+        END;
+        BEGIN
+            EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tab);
+        EXCEPTION WHEN duplicate_object OR undefined_object THEN
+            -- Déjà publiée ou publication absente : ignoré
+            NULL;
+        WHEN others THEN
+            NULL;
+        END;
+    END LOOP;
 END $$;
+
+-- Vérification rapide (optionnel) : liste les tables publiées
+-- SELECT tablename FROM pg_publication_tables WHERE pubname = 'supabase_realtime';

@@ -6,7 +6,8 @@ import {
 import { Button } from '../ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/Card';
 import { supabase } from '../../lib/supabase';
-import { analyzeContractWithBackend } from '../../lib/backendAI';
+import { analyzeContractWithBackend, callUniversalProxy } from '../../lib/backendAI';
+import { parseUploadedFile } from '../../lib/documentParser';
 
 
 interface RiskIndicator {
@@ -43,6 +44,29 @@ const CodeAnalysis: React.FC = () => {
   const [isSaved, setIsSaved] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isParsingFile, setIsParsingFile] = useState(false);
+
+  const ingestFile = async (file: File) => {
+    setFileName(file.name);
+    setInputText('');
+    setIsParsingFile(true);
+    try {
+      const parsed = await parseUploadedFile(file);
+      const text = parsed.content?.trim();
+      if (!text || text.length < 10) {
+        setFileName('');
+        alert("Impossible d'extraire du texte lisible depuis ce fichier. Essayez un PDF avec texte, un .docx ou collez le texte directement.");
+      } else {
+        setInputText(text);
+      }
+    } catch (err) {
+      console.error('[CodeAnalysis] File parsing failed:', err);
+      setFileName('');
+      alert("Échec de l'extraction du texte du fichier. Collez le contenu directement dans la zone de texte.");
+    } finally {
+      setIsParsingFile(false);
+    }
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -51,31 +75,13 @@ const CodeAnalysis: React.FC = () => {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      setFileName(file.name);
-      
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setInputText(event.target.result as string);
-        }
-      };
-      reader.readAsText(file);
+      ingestFile(e.dataTransfer.files[0]);
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      setFileName(file.name);
-      
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setInputText(event.target.result as string);
-        }
-      };
-      reader.readAsText(file);
+      ingestFile(e.target.files[0]);
     }
   };
 
@@ -90,19 +96,6 @@ const CodeAnalysis: React.FC = () => {
     setIsSaved(false);
     setResult(null);
     
-    const steps = [
-      "Prétraitement du texte et nettoyage...",
-      "Extraction des clauses clés et identification de la structure...",
-      "Analyse sémantique croisée avec le droit français...",
-      "Évaluation des indicateurs de risques et conformité...",
-      "Calcul du score global et rédaction des recommandations..."
-    ];
-
-    for (const step of steps) {
-      setAnalysisStep(step);
-      await new Promise(resolve => setTimeout(resolve, 800));
-    }
-
     // Priorité 0 : Exécution de l'algorithme d'audit contractuel en Python sur le Backend
     try {
       const backendContract = await analyzeContractWithBackend({
@@ -156,130 +149,74 @@ const CodeAnalysis: React.FC = () => {
       console.warn('[CodeAnalysis] Python backend analysis unavailable, using local heuristics:', e);
     }
 
-    // Generate mock analysis depending on the content length/keywords
-    const lowerText = inputText.toLowerCase();
-    let score = 38; // Default risk score (high risk)
-    let level: 'Faible' | 'Modéré' | 'Élevé' = 'Élevé';
-    let clauses: AnalyzedClause[] = [];
-    let indicators: RiskIndicator[] = [];
+    // Fallback réel : audit contractuel via le proxy IA universel (Groq → Gemini → OpenAI → Anthropic)
+    setAnalysisStep("Analyse sémantique du contrat par le moteur IA...");
+    const llmPrompt = `Analyse le document juridique suivant selon le droit français et retourne UNIQUEMENT un objet JSON valide :
+{
+  "score": <entier 0-100 = niveau de risque global>,
+  "level": "Faible" | "Modéré" | "Élevé",
+  "summary": "Synthèse en 2-3 phrases",
+  "clauses": [{"name": "...", "content": "extrait réel de la clause", "status": "approved"|"warning"|"danger", "explanation": "analyse juridique", "recommendation": "conseil concret"}],
+  "indicators": [{"title": "...", "level": "low"|"medium"|"high", "score": <0-100>, "description": "..."}]
+}
+Ne cite que des clauses réellement présentes dans le document. Pas de markdown, pas de texte autour du JSON.
 
-    if (lowerText.includes('non-concurrence') || lowerText.includes('concurrence')) {
-      clauses.push({
-        id: 'c1',
-        name: 'Clause de non-concurrence',
-        content: "L'employé s'interdit d'exercer une activité concurrente sous quelque forme que ce soit en France pour une durée de 5 ans sans compensation financière.",
-        status: 'danger',
-        explanation: "La clause est excessive dans sa durée (5 ans) et sa portée géographique (toute la France). Plus grave encore, elle ne prévoit aucune contrepartie financière pour le salarié pendant toute sa période d'application.",
-        recommendation: "Exigez l'ajout d'une indemnité compensatrice mensuelle (ex: 30% à 50% du salaire mensuel moyen) et limitez la durée à 1 ou 2 ans maximum ainsi qu'à une zone géographique restreinte (ex: département ou région limitrophe)."
+DOCUMENT :
+${inputText.slice(0, 60000)}`;
+
+    try {
+      const ai = await callUniversalProxy(llmPrompt, {
+        systemPrompt: "Tu es un juriste expert en droit français spécialisé en audit de contrats. Tu réponds uniquement en JSON valide."
       });
-    }
+      const raw = ai.text || '';
+      const fence = raw.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/);
+      const jsonStr = fence ? fence[1] : raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
+      const parsed = JSON.parse(jsonStr);
 
-    if (lowerText.includes('période d\'essai') || lowerText.includes('essai')) {
-      clauses.push({
-        id: 'c2',
-        name: 'Période d\'essai et renouvellement',
-        content: "La période d'essai est fixée à 4 mois, renouvelable une fois pour une durée identique à l'initiative exclusive de l'employeur.",
-        status: 'warning',
-        explanation: "Un renouvellement de la période d'essai ne peut pas se faire à la seule initiative de l'employeur. Il nécessite l'accord exprès et écrit du salarié en cours de période d'essai.",
-        recommendation: "Faites modifier cette formulation pour préciser que le renouvellement nécessite un accord écrit et signé des deux parties et doit être prévu par la convention collective applicable."
+      const normStatus = (v: unknown) =>
+        v === 'danger' || v === 'Critique' || v === 'Élevé' ? 'danger'
+        : v === 'warning' || v === 'Moyen' ? 'warning' : 'approved';
+
+      const clauses: AnalyzedClause[] = (Array.isArray(parsed.clauses) ? parsed.clauses : []).slice(0, 20).map((c: any, i: number) => ({
+        id: `llm_${i}`,
+        name: String(c.name || c.title || `Clause ${i + 1}`),
+        content: String(c.content || c.excerpt || ''),
+        status: normStatus(c.status ?? c.risk),
+        explanation: String(c.explanation || c.analysis || ''),
+        recommendation: String(c.recommendation || '')
+      }));
+
+      const indicators: RiskIndicator[] = (Array.isArray(parsed.indicators) ? parsed.indicators : []).slice(0, 6).map((ind: any) => ({
+        title: String(ind.title || 'Indicateur'),
+        level: (['low', 'medium', 'high'].includes(ind.level) ? ind.level : 'medium') as RiskIndicator['level'],
+        score: Math.max(0, Math.min(100, Number(ind.score) || 50)),
+        description: String(ind.description || '')
+      }));
+
+      const score = Math.max(0, Math.min(100, Number(parsed.score) || 50));
+      const level: 'Faible' | 'Modéré' | 'Élevé' =
+        parsed.level === 'Faible' ? 'Faible' : parsed.level === 'Élevé' ? 'Élevé' : score > 60 ? 'Élevé' : score > 35 ? 'Modéré' : 'Faible';
+
+      if (clauses.length === 0 && !parsed.summary) throw new Error('Réponse IA inexploitable');
+
+      setResult({
+        score,
+        level,
+        summary: String(parsed.summary || ''),
+        clauses,
+        indicators: indicators.length ? indicators : [{
+          title: "Analyse globale",
+          level: score > 60 ? 'high' : score > 35 ? 'medium' : 'low',
+          score,
+          description: "Score de risque global attribué par le moteur IA."
+        }]
       });
+    } catch (err) {
+      console.error('[CodeAnalysis] AI fallback failed:', err);
+      alert("L'analyse IA est momentanément indisponible. Veuillez réessayer dans quelques instants.");
+    } finally {
+      setIsAnalyzing(false);
     }
-
-    if (lowerText.includes('propriété intellectuelle') || lowerText.includes('brevet') || lowerText.includes('droit')) {
-      clauses.push({
-        id: 'c3',
-        name: 'Cession des droits de propriété intellectuelle',
-        content: "Le salarié cède irrévocablement tous ses droits d'auteur, inventions et créations réalisés, y compris en dehors du temps de travail et n'ayant aucun lien avec l'activité.",
-        status: 'danger',
-        explanation: "La cession automatique des droits sur des inventions ou créations n'ayant aucun lien avec l'activité de l'entreprise et réalisées en dehors du temps de travail est abusive et viole le Code de la propriété intellectuelle.",
-        recommendation: "Demandez à limiter la cession exclusivement aux inventions et créations réalisées dans le cadre de vos fonctions au sein de l'entreprise et pendant vos heures de travail effectives."
-      });
-    }
-
-    if (lowerText.includes('préavis') || lowerText.includes('démission') || lowerText.includes('rupture')) {
-      clauses.push({
-        id: 'c4',
-        name: 'Délai de préavis de rupture',
-        content: "En cas de rupture du contrat de travail pour quelque motif que ce soit, le préavis est de 3 mois pour les deux parties.",
-        status: 'approved',
-        explanation: "Cette clause est conforme à la législation standard pour les cadres. La réciprocité de la durée (3 mois pour l'employeur comme pour le salarié) respecte les usages légaux.",
-        recommendation: "Aucune action requise. Cette clause est équilibrée et conforme."
-      });
-    }
-
-    // Default clauses if none match
-    if (clauses.length === 0) {
-      score = 15;
-      level = 'Faible';
-      clauses = [
-        {
-          id: 'c_def1',
-          name: 'Structure et clarté générale',
-          content: "L'ensemble des clauses analysées présente des formulations standards sans ambiguïtés manifestes.",
-          status: 'approved',
-          explanation: "La terminologie employée correspond aux modèles légaux validés par la jurisprudence usuelle.",
-          recommendation: "Assurez-vous simplement que les annexes ou conditions particulières éventuelles soient rédigées dans le même esprit."
-        },
-        {
-          id: 'c_def2',
-          name: 'Juridiction compétente',
-          content: "Tout litige relatif à l'interprétation ou l'exécution du présent contrat sera soumis aux tribunaux compétents du siège social.",
-          status: 'warning',
-          explanation: "Bien que courante, cette clause peut compliquer la tâche du cocontractant s'il réside loin du siège social de l'entreprise.",
-          recommendation: "Si vous êtes un consommateur ou salarié, sachez que la loi vous permet souvent de choisir le tribunal de votre domicile malgré cette clause."
-        }
-      ];
-    } else {
-      // Adjust score and level based on clauses status
-      const dangerCount = clauses.filter(c => c.status === 'danger').length;
-      const warningCount = clauses.filter(c => c.status === 'warning').length;
-      
-      if (dangerCount > 0) {
-        score = Math.min(65 + dangerCount * 10, 95);
-        level = 'Élevé';
-      } else if (warningCount > 0) {
-        score = 45 + warningCount * 5;
-        level = 'Modéré';
-      } else {
-        score = 12;
-        level = 'Faible';
-      }
-    }
-
-    indicators = [
-      {
-        title: "Conformité Légale",
-        level: score > 70 ? 'high' : score > 35 ? 'medium' : 'low',
-        score: Math.max(100 - score, 10),
-        description: "Mesure l'adéquation globale des clauses avec le droit positif français."
-      },
-      {
-        title: "Équilibre Contractuel",
-        level: score > 60 ? 'high' : score > 30 ? 'medium' : 'low',
-        score: Math.max(100 - score - 5, 8),
-        description: "Évalue si les droits et obligations sont équitablement répartis entre les parties."
-      },
-      {
-        title: "Risque de Litige",
-        level: score > 70 ? 'high' : score > 40 ? 'medium' : 'low',
-        score: score,
-        description: "Probabilité que certaines clauses soient contestées ou conduisent à des poursuites judiciaires."
-      }
-    ];
-
-    setResult({
-      score,
-      level,
-      summary: score > 70 
-        ? "Attention : Ce document contient des clauses potentiellement abusives ou à haut risque juridique pour vous. Il est fortement conseillé de les négocier ou de faire réviser le contrat par un avocat avant toute signature."
-        : score > 35 
-        ? "Modéré : Le document est globalement équilibré mais comporte quelques points d'attention qui méritent d'être clarifiés ou modifiés pour sécuriser au mieux vos intérêts."
-        : "Favorable : Le document présente un excellent niveau de sécurité juridique et est conforme aux usages réglementaires.",
-      clauses,
-      indicators
-    });
-    
-    setIsAnalyzing(false);
   };
 
   const handleSaveResult = async () => {
@@ -295,14 +232,54 @@ const CodeAnalysis: React.FC = () => {
       }
 
       const reportName = `Analyse_IA_${fileName ? fileName.split('.')[0] : 'Document'}_${new Date().toLocaleDateString('fr-FR').replace(/\//g, '_')}`;
-      const mockFileUrl = `https://zchhijltemvrsthdaxex.supabase.co/storage/v1/object/public/documents/${user.id}/${Date.now()}_${reportName}.pdf`;
+
+      // Génère un vrai rapport texte et l'héberge réellement sur Supabase Storage
+      const reportLines: string[] = [
+        `RAPPORT D'ANALYSE JURIDIQUE IA — France Justice`,
+        `Date : ${new Date().toLocaleString('fr-FR')}`,
+        `Document : ${fileName || 'Texte collé'}`,
+        `Score de risque : ${result.score}/100 (${result.level})`,
+        ``,
+        `SYNTHÈSE`,
+        result.summary,
+        ``,
+        `CLAUSES ANALYSÉES`,
+        ...result.clauses.flatMap((c, i) => [
+          `${i + 1}. ${c.name} [${c.status === 'danger' ? 'RISQUE ÉLEVÉ' : c.status === 'warning' ? 'VIGILANCE' : 'CONFORME'}]`,
+          `   Contenu : ${c.content}`,
+          `   Analyse : ${c.explanation}`,
+          `   Recommandation : ${c.recommendation}`,
+          ``
+        ]),
+        `INDICATEURS DE RISQUE`,
+        ...result.indicators.map(ind => `- ${ind.title} : ${ind.score}/100 — ${ind.description}`),
+        ``,
+        `⚠️ Cette analyse est informative et ne remplace pas l'avis d'un avocat.`
+      ];
+      const reportBlob = new Blob([reportLines.join('\n')], { type: 'text/plain;charset=utf-8' });
+      const storagePath = `${user.id}/${Date.now()}_${reportName}.txt`;
+
+      let fileUrl: string | null = null;
+      try {
+        const { error: uploadError } = await supabase.storage
+          .from('documents')
+          .upload(storagePath, reportBlob, { upsert: true, contentType: 'text/plain' });
+        if (!uploadError) {
+          const { data: urlData } = supabase.storage.from('documents').getPublicUrl(storagePath);
+          fileUrl = urlData?.publicUrl ?? null;
+        } else {
+          console.warn('[CodeAnalysis] Storage upload failed:', uploadError);
+        }
+      } catch (e) {
+        console.warn('[CodeAnalysis] Storage unavailable:', e);
+      }
 
       const { error } = await supabase
         .from('documents_just')
         .insert([{
           name: reportName,
           type: 'Rapport d\'analyse',
-          file_url: mockFileUrl,
+          file_url: fileUrl,
           owner_id: user.id,
           created_at: new Date().toISOString(),
           metadata: { 
@@ -379,7 +356,7 @@ const CodeAnalysis: React.FC = () => {
               </div>
               <div>
                 <p className="font-semibold text-slate-800">
-                  {fileName ? `Fichier sélectionné : ${fileName}` : "Glissez-déposez votre document ici"}
+                  {isParsingFile ? "Extraction du texte en cours..." : fileName ? `Fichier sélectionné : ${fileName}` : "Glissez-déposez votre document ici"}
                 </p>
                 <p className="text-sm text-slate-500 mt-1">
                   Format acceptés : PDF, Word, Texte (.txt, .docx, .pdf)
@@ -413,7 +390,7 @@ const CodeAnalysis: React.FC = () => {
             <Button
               onClick={runAnalysis}
               className="w-full bg-cyan-600 hover:bg-cyan-700 text-white font-semibold py-3 rounded-xl flex items-center justify-center space-x-2 transition duration-200 shadow-sm"
-              disabled={isAnalyzing || !inputText.trim()}
+              disabled={isAnalyzing || isParsingFile || !inputText.trim()}
             >
               {isAnalyzing ? (
                 <>

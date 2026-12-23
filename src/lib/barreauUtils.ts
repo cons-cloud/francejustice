@@ -9,7 +9,7 @@ export function normalizeBarreau(name?: string | null): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/^barreau\s+(de\s+|d'|des\s+|du\s+)?/i, '')
-    .replace(/[\(\)-]/g, ' ')
+    .replace(/[()-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

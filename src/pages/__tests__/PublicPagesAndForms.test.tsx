@@ -26,7 +26,7 @@ vi.mock('../../lib/gemini', () => ({
   generateLegalDocument: vi.fn().mockResolvedValue('Document juridique simulé'),
 }));
 
-import { chatWithAI, generateLegalDocument } from '../../lib/gemini';
+import { generateLegalDocument } from '../../lib/gemini';
 
 // ── Contact form validation helpers ──────────────────────────────────────────
 function validateContactForm(data: { name: string; email: string; message: string; subject: string }) {

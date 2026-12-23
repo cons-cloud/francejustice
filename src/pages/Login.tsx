@@ -51,7 +51,7 @@ const LoginPage: React.FC = () => {
 
   const handleLogin = async (e?: React.FormEvent, customEmail?: string, customPass?: string) => {
     if (e) e.preventDefault();
-    const loginEmail = customEmail || email;
+    const loginEmail = (customEmail || email).trim();
     const loginPassword = customPass || password;
 
     if (!customEmail && !captchaVerified) {
@@ -127,12 +127,23 @@ const LoginPage: React.FC = () => {
         }
       }
 
-      if (signInErr.message.includes('Email not confirmed')) {
+      // Mapping robuste des erreurs Supabase Auth (le code HTTP 400 couvre
+      // plusieurs cas distincts : identifiants invalides, email non confirmé,
+      // compte banni, rate-limit, captcha...) — on se base sur error_code/code.
+      const errCode = (signInErr as any)?.code || (signInErr as any)?.error_code || '';
+      const errMsg = (signInErr.message || '').toLowerCase();
+      if (errCode === 'email_not_confirmed' || errMsg.includes('email not confirmed')) {
         setError(t('login.error_email_not_confirmed', 'Veuillez vérifier votre boîte email et cliquer sur le lien de confirmation avant de vous connecter.'));
-      } else if (signInErr.message.includes('Invalid login credentials')) {
-        setError(t('login.error_invalid', 'Identifiants invalides.'));
+      } else if (errCode === 'user_banned' || errMsg.includes('banned')) {
+        setError(t('login.error_banned', 'Ce compte a été suspendu. Contactez le support France Justice.'));
+      } else if (errCode === 'over_email_send_rate_limit' || errCode === 'over_request_rate_limit' || errMsg.includes('rate limit') || errMsg.includes('security purposes')) {
+        setError(t('login.error_rate_limit', 'Trop de tentatives de connexion. Veuillez patienter quelques minutes avant de réessayer.'));
+      } else if (errCode === 'captcha_failed' || errMsg.includes('captcha')) {
+        setError(t('login.error_captcha', 'La vérification de sécurité a échoué. Veuillez recommencer.'));
+      } else if (errCode === 'invalid_credentials' || errMsg.includes('invalid login credentials')) {
+        setError(t('login.error_invalid', 'Identifiants invalides. Vérifiez votre email et votre mot de passe.'));
       } else {
-        setError(signInErr.message);
+        setError(signInErr.message || t('login.error_generic', 'Connexion impossible. Réessayez.'));
       }
       setLoading(false);
       return;
@@ -167,7 +178,7 @@ const LoginPage: React.FC = () => {
         }
         setLoading(false);
       }
-    } catch (err: any) {
+    } catch {
       setError("La connexion Google nécessite d'activer le fournisseur Google dans votre console Supabase (Authentication > Providers).");
       setLoading(false);
     }

@@ -8,6 +8,7 @@ from django.conf import settings
 from rest_framework.decorators import api_view, permission_classes, authentication_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
+from django.http import StreamingHttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django_ratelimit.decorators import ratelimit
 from .diagnostic_engine import (
@@ -517,41 +518,17 @@ def groq_proxy(request):
 # 6. Universal AI Proxy  (Routes to Groq / Gemini / OpenAI / Anthropic)
 # ---------------------------------------------------------------------------
 
-@csrf_exempt
-@ratelimit(key='ip', rate='120/m', block=False)
-@api_view(['POST'])
-@permission_classes([AllowAny])
-@authentication_classes([])
-def universal_proxy(request):
+def _provider_chain(prompt, system_prompt, preferred, formatted_history, raw_history=None, ant_workspace_id=None):
     """
-    Universal AI proxy: tries providers in order (Groq → Gemini → OpenAI → Anthropic).
-    The frontend only needs to send prompt + optional system_prompt.
-    Provider preference can be hinted via 'preferred_provider'.
+    Core provider fallback chain shared by universal_proxy and other AI views.
+    Returns a dict: {'text': ..., 'provider_used': ..., 'model_used': ...}
+    or {'error': ..., 'is_fallback_trigger': True}.
     """
-    prompt = request.data.get('prompt', '')
-    system_prompt = request.data.get('system_prompt', SYSTEM_INSTRUCTION)
-    preferred = request.data.get('preferred_provider', 'groq')  # groq | gemini | openai | anthropic
-    history = request.data.get('history', [])
-
-    # Support full length legal documents with strict DLP & RGPD sanitization
-    prompt = sanitize_sensitive_data_dlp(prompt[:250000])
-    system_prompt = system_prompt[:16000]
-
     errors = []
 
     # Build ordered provider list with Groq as ultra-fast priority
     ordered_defaults = ['groq', 'gemini', 'openai', 'anthropic']
     providers = [preferred] + [p for p in ordered_defaults if p != preferred]
-
-    # Format history for Groq, OpenAI and Anthropic
-    formatted_history = []
-    if history and isinstance(history, list):
-        for h in history[-8:]:
-            role = 'assistant' if h.get('role') in ['model', 'assistant'] else 'user'
-            parts = h.get('parts', [])
-            txt = parts[0].get('text', '') if (parts and isinstance(parts, list) and isinstance(parts[0], dict)) else ''
-            if txt:
-                formatted_history.append({'role': role, 'content': txt[:4000]})
 
     for provider in providers:
         if provider == 'groq':
@@ -580,7 +557,7 @@ def universal_proxy(request):
                             choice = res.json().get('choices', [{}])[0].get('message', {})
                             text = choice.get('content', '') or choice.get('reasoning', '')
                             if text:
-                                return Response({'text': text, 'provider_used': 'groq', 'model_used': g_model, 'sources_web': []})
+                                return {'text': text, 'provider_used': 'groq', 'model_used': g_model, 'sources_web': []}
                         elif res.status_code in [413, 429]:
                             continue
                         else:
@@ -589,9 +566,9 @@ def universal_proxy(request):
                         errors.append(f'Groq ({g_model}): {str(e)}')
 
         elif provider == 'gemini' and _gemini_key():
-            text, err = _try_gemini(prompt, history, system=system_prompt)
+            text, err = _try_gemini(prompt, raw_history or [], system=system_prompt)
             if text:
-                return Response({'text': text, 'provider_used': 'gemini', 'sources_web': []})
+                return {'text': text, 'provider_used': 'gemini', 'sources_web': []}
             if err:
                 errors.append(f'Gemini: {err}')
 
@@ -617,7 +594,7 @@ def universal_proxy(request):
                     if res.status_code == 200:
                         text = res.json().get('choices', [{}])[0].get('message', {}).get('content', '')
                         if text:
-                            return Response({'text': text, 'provider_used': 'openai', 'sources_web': []})
+                            return {'text': text, 'provider_used': 'openai', 'sources_web': []}
                     else:
                         errors.append(f'OpenAI: HTTP {res.status_code}')
                 except Exception as e:
@@ -633,7 +610,7 @@ def universal_proxy(request):
                             'anthropic-version': '2023-06-01',
                             'Content-Type': 'application/json',
                         }
-                        ant_ws = getattr(settings, 'ANTHROPIC_WORKSPACE_ID', '') or request.data.get('anthropic_workspace_id', '')
+                        ant_ws = getattr(settings, 'ANTHROPIC_WORKSPACE_ID', '') or ant_workspace_id or ''
                         if ant_ws:
                             ant_headers['anthropic-workspace-id'] = ant_ws
 
@@ -650,16 +627,381 @@ def universal_proxy(request):
                     if res.status_code == 200:
                         text = res.json().get('content', [{}])[0].get('text', '')
                         if text:
-                            return Response({'text': text, 'provider_used': 'anthropic', 'sources_web': []})
+                            return {'text': text, 'provider_used': 'anthropic', 'sources_web': []}
                     else:
                         errors.append(f'Anthropic: HTTP {res.status_code}')
                 except Exception as e:
                     errors.append(f'Anthropic: {str(e)}')
 
-    return Response({
+    return {
         'error': f'Tous les fournisseurs IA sont indisponibles. Détails: {"; ".join(errors)}',
         'is_fallback_trigger': True
-    }, status=200)
+    }
+
+
+@csrf_exempt
+@ratelimit(key='ip', rate='120/m', block=False)
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@authentication_classes([])
+def universal_proxy(request):
+    """
+    Universal AI proxy: tries providers in order (Groq → Gemini → OpenAI → Anthropic).
+    The frontend only needs to send prompt + optional system_prompt.
+    Provider preference can be hinted via 'preferred_provider'.
+    """
+    prompt = request.data.get('prompt', '')
+    system_prompt = request.data.get('system_prompt', SYSTEM_INSTRUCTION)
+    preferred = request.data.get('preferred_provider', 'groq')  # groq | gemini | openai | anthropic
+    history = request.data.get('history', [])
+
+    # Support full length legal documents with strict DLP & RGPD sanitization
+    prompt = sanitize_sensitive_data_dlp(prompt[:250000])
+    system_prompt = system_prompt[:16000]
+
+    # Format history for Groq, OpenAI and Anthropic
+    formatted_history = []
+    if history and isinstance(history, list):
+        for h in history[-8:]:
+            role = 'assistant' if h.get('role') in ['model', 'assistant'] else 'user'
+            parts = h.get('parts', [])
+            txt = parts[0].get('text', '') if (parts and isinstance(parts, list) and isinstance(parts[0], dict)) else ''
+            if txt:
+                formatted_history.append({'role': role, 'content': txt[:4000]})
+
+    result = _provider_chain(
+        prompt, system_prompt, preferred, formatted_history,
+        raw_history=history,
+        ant_workspace_id=request.data.get('anthropic_workspace_id', ''),
+    )
+    if 'error' in result:
+        return Response(result, status=200)
+    return Response(result)
+
+
+# ---------------------------------------------------------------------------
+# 5b. Streaming AI Proxy (SSE — affichage progressif comme ChatGPT / Claude)
+# ---------------------------------------------------------------------------
+
+def _sse_event(payload: dict) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _iter_openai_style_stream(resp):
+    """Yield text deltas from an OpenAI-compatible SSE stream (Groq / OpenAI)."""
+    for line in resp.iter_lines():
+        line = line.strip()
+        if not line.startswith('data:'):
+            continue
+        data = line[5:].strip()
+        if data == '[DONE]':
+            return
+        try:
+            obj = json.loads(data)
+        except Exception:
+            continue
+        delta = obj.get('choices', [{}])[0].get('delta', {}).get('content', '')
+        if delta:
+            yield delta
+
+
+def _iter_anthropic_stream(resp):
+    """Yield text deltas from an Anthropic Messages SSE stream."""
+    for line in resp.iter_lines():
+        line = line.strip()
+        if not line.startswith('data:'):
+            continue
+        try:
+            obj = json.loads(line[5:].strip())
+        except Exception:
+            continue
+        if obj.get('type') == 'content_block_delta':
+            delta = obj.get('delta', {}).get('text', '')
+            if delta:
+                yield delta
+        elif obj.get('type') == 'error':
+            return
+
+
+def _iter_gemini_stream(resp):
+    """Yield text deltas from a Gemini streamGenerateContent SSE stream."""
+    for line in resp.iter_lines():
+        line = line.strip()
+        if not line.startswith('data:'):
+            continue
+        try:
+            obj = json.loads(line[5:].strip())
+        except Exception:
+            continue
+        parts = obj.get('candidates', [{}])[0].get('content', {}).get('parts', [])
+        for p in parts:
+            t = p.get('text', '') if isinstance(p, dict) else ''
+            if t:
+                yield t
+
+
+def _stream_provider_events(provider, prompt, system_prompt, formatted_history, raw_history, ant_workspace_id):
+    """
+    Generator yielding tuples:
+      ('delta', text)          — un chunk de texte du LLM
+      ('done', provider, model)— flux terminé avec succès
+      ('error', message)       — échec (retryable avant le premier delta)
+    """
+    try:
+        if provider == 'groq':
+            groq_key = getattr(settings, 'GROQ_API_KEY', '')
+            if not groq_key:
+                yield ('error', 'Groq non configuré')
+                return
+            models = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']
+            last_err = 'Groq: aucun modèle disponible'
+            for g_model in models:
+                try:
+                    with httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
+                        with client.stream(
+                            'POST',
+                            'https://api.groq.com/openai/v1/chat/completions',
+                            headers={'Authorization': f'Bearer {groq_key}', 'Content-Type': 'application/json'},
+                            json={
+                                'model': g_model,
+                                'messages': [
+                                    {'role': 'system', 'content': system_prompt},
+                                    *formatted_history,
+                                    {'role': 'user', 'content': prompt},
+                                ],
+                                'temperature': 0.25,
+                                'max_tokens': 8000,
+                                'stream': True,
+                            }
+                        ) as res:
+                            if res.status_code != 200:
+                                last_err = f'Groq {g_model}: HTTP {res.status_code}'
+                                continue
+                            got = False
+                            for delta in _iter_openai_style_stream(res):
+                                got = True
+                                yield ('delta', delta)
+                            if got:
+                                yield ('done', 'groq', g_model)
+                                return
+                            last_err = f'Groq {g_model}: flux vide'
+                            continue
+                except Exception as e:
+                    last_err = f'Groq {g_model}: {e}'
+                    continue
+            yield ('error', last_err or 'Groq: aucun modèle disponible')
+            return
+
+        elif provider == 'openai':
+            oai_key = getattr(settings, 'OPENAI_API_KEY', '')
+            if not oai_key:
+                yield ('error', 'OpenAI non configuré')
+                return
+            try:
+                with httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
+                    with client.stream(
+                        'POST',
+                        'https://api.openai.com/v1/chat/completions',
+                        headers={'Authorization': f'Bearer {oai_key}', 'Content-Type': 'application/json'},
+                        json={
+                            'model': 'gpt-4o-mini',
+                            'messages': [
+                                {'role': 'system', 'content': system_prompt},
+                                *formatted_history,
+                                {'role': 'user', 'content': prompt},
+                            ],
+                            'temperature': 0.2,
+                            'max_tokens': 8000,
+                            'stream': True,
+                        }
+                    ) as res:
+                        if res.status_code != 200:
+                            yield ('error', f'OpenAI: HTTP {res.status_code}')
+                            return
+                        got = False
+                        for delta in _iter_openai_style_stream(res):
+                            got = True
+                            yield ('delta', delta)
+                        if got:
+                            yield ('done', 'openai', 'gpt-4o-mini')
+                        else:
+                            yield ('error', 'OpenAI: flux vide')
+            except Exception as e:
+                yield ('error', f'OpenAI: {e}')
+            return
+
+        elif provider == 'anthropic':
+            ant_key = getattr(settings, 'ANTHROPIC_API_KEY', '')
+            if not ant_key:
+                yield ('error', 'Anthropic non configuré')
+                return
+            ant_headers = {
+                'x-api-key': ant_key,
+                'anthropic-version': '2023-06-01',
+                'Content-Type': 'application/json',
+            }
+            ant_ws = getattr(settings, 'ANTHROPIC_WORKSPACE_ID', '') or ant_workspace_id or ''
+            if ant_ws:
+                ant_headers['anthropic-workspace-id'] = ant_ws
+            try:
+                with httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
+                    with client.stream(
+                        'POST',
+                        'https://api.anthropic.com/v1/messages',
+                        headers=ant_headers,
+                        json={
+                            'model': 'claude-3-5-haiku-20241022',
+                            'max_tokens': 8000,
+                            'system': system_prompt,
+                            'messages': formatted_history + [{'role': 'user', 'content': prompt}],
+                            'stream': True,
+                        }
+                    ) as res:
+                        if res.status_code != 200:
+                            yield ('error', f'Anthropic: HTTP {res.status_code}')
+                            return
+                        got = False
+                        for delta in _iter_anthropic_stream(res):
+                            got = True
+                            yield ('delta', delta)
+                        if got:
+                            yield ('done', 'anthropic', 'claude-3-5-haiku-20241022')
+                        else:
+                            yield ('error', 'Anthropic: flux vide')
+            except Exception as e:
+                yield ('error', f'Anthropic: {e}')
+            return
+
+        elif provider == 'gemini':
+            key = _gemini_key()
+            if not key:
+                yield ('error', 'Gemini non configuré')
+                return
+            models = [
+                'gemini-3.1-flash-lite',
+                'gemini-3.5-flash-lite',
+                'gemini-flash-latest',
+                'gemini-3.8-flash',
+                'gemini-2.5-flash',
+                'gemini-2.0-flash',
+            ]
+            gemini_contents = []
+            if raw_history and isinstance(raw_history, list):
+                for h in raw_history[-6:]:
+                    role = 'model' if h.get('role') in ('model', 'assistant') else 'user'
+                    parts = h.get('parts', [])
+                    txt = ''
+                    if parts and isinstance(parts, list):
+                        txt = parts[0].get('text', '') if isinstance(parts[0], dict) else str(parts[0])
+                    if txt:
+                        gemini_contents.append({'role': role, 'parts': [{'text': txt[:4000]}]})
+            gemini_contents.append({'role': 'user', 'parts': [{'text': prompt}]})
+            last_err = 'Gemini: aucun modèle disponible'
+            for g_model in models:
+                try:
+                    with httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
+                        with client.stream(
+                            'POST',
+                            f'https://generativelanguage.googleapis.com/v1beta/models/{g_model}:streamGenerateContent?alt=sse&key={key}',
+                            headers={'Content-Type': 'application/json'},
+                            json={
+                                'system_instruction': {'parts': [{'text': system_prompt[:16000]}]},
+                                'contents': gemini_contents,
+                                'generationConfig': {'temperature': 0.35, 'maxOutputTokens': 16000, 'topP': 0.95},
+                            }
+                        ) as res:
+                            if res.status_code != 200:
+                                last_err = f'Gemini {g_model}: HTTP {res.status_code}'
+                                continue
+                            got = False
+                            for delta in _iter_gemini_stream(res):
+                                got = True
+                                yield ('delta', delta)
+                            if got:
+                                yield ('done', 'gemini', g_model)
+                                return
+                            last_err = f'Gemini {g_model}: flux vide'
+                            continue
+                except Exception as e:
+                    last_err = f'Gemini {g_model}: {e}'
+                    continue
+            yield ('error', last_err)
+            return
+
+        yield ('error', f'Provider inconnu: {provider}')
+    except Exception as e:
+        yield ('error', f'{provider}: {e}')
+
+
+@csrf_exempt
+@ratelimit(key='ip', rate='60/m', block=False)
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@authentication_classes([])
+def stream_proxy(request):
+    """
+    Streaming AI proxy (Server-Sent Events).
+    Renvoie les tokens au fur et à mesure comme ChatGPT / Claude.
+    Événements SSE : {"delta": "..."} puis {"done": true, "provider_used": ...}
+    ou {"error": "..."} si tous les providers échouent.
+    """
+    prompt = request.data.get('prompt', '')
+    system_prompt = request.data.get('system_prompt', SYSTEM_INSTRUCTION)
+    preferred = request.data.get('preferred_provider', 'groq')
+    history = request.data.get('history', [])
+
+    prompt = sanitize_sensitive_data_dlp(prompt[:250000])
+    system_prompt = system_prompt[:16000]
+
+    formatted_history = []
+    if history and isinstance(history, list):
+        for h in history[-8:]:
+            role = 'assistant' if h.get('role') in ['model', 'assistant'] else 'user'
+            parts = h.get('parts', [])
+            txt = parts[0].get('text', '') if (parts and isinstance(parts, list) and isinstance(parts[0], dict)) else ''
+            if txt:
+                formatted_history.append({'role': role, 'content': txt[:4000]})
+
+    ordered_defaults = ['groq', 'gemini', 'openai', 'anthropic']
+    providers = [preferred] + [p for p in ordered_defaults if p != preferred]
+
+    def event_stream():
+        errors = []
+        for provider in providers:
+            started = False
+            try:
+                for ev in _stream_provider_events(
+                    provider, prompt, system_prompt, formatted_history,
+                    raw_history=history,
+                    ant_workspace_id=request.data.get('anthropic_workspace_id', ''),
+                ):
+                    if ev[0] == 'delta':
+                        started = True
+                        yield _sse_event({'delta': ev[1]})
+                    elif ev[0] == 'done':
+                        yield _sse_event({'done': True, 'provider_used': ev[1], 'model_used': ev[2], 'sources_web': []})
+                        return
+                    elif ev[0] == 'error':
+                        errors.append(f'{provider}: {ev[1]}')
+                        if started:
+                            # Le flux a déjà produit du texte puis a échoué : on notifie et on arrête
+                            yield _sse_event({'error': f'Flux interrompu ({ev[1]})', 'is_fallback_trigger': True})
+                            return
+                        break  # rien encore émis → essayer le provider suivant
+            except Exception as e:
+                errors.append(f'{provider}: {e}')
+                if started:
+                    yield _sse_event({'error': f'Flux interrompu: {e}', 'is_fallback_trigger': True})
+                    return
+        yield _sse_event({
+            'error': f'Tous les fournisseurs IA sont indisponibles. Détails: {"; ".join(errors)}',
+            'is_fallback_trigger': True,
+        })
+
+    response = StreamingHttpResponse(event_stream(), content_type='text/event-stream')
+    response['Cache-Control'] = 'no-cache'
+    response['X-Accel-Buffering'] = 'no'  # désactive le buffering Nginx
+    return response
 
 
 # ---------------------------------------------------------------------------

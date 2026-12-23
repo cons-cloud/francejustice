@@ -102,7 +102,7 @@ const ROLE_OPTIONS: RoleOption[] = [
 export const FirstTimeRoleSelector: React.FC = () => {
   const navigate = useNavigate();
   const { user, profile, role } = useAuth();
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
   const [selectedRole, setSelectedRole] = useState<UserRoleType>('user');
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);

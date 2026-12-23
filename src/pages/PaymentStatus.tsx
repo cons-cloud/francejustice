@@ -8,8 +8,6 @@ import {
   ArrowRight, 
   RefreshCw, 
   ShieldCheck, 
-  Receipt, 
-  Scale, 
   HelpCircle,
   FileCheck
 } from 'lucide-react';
@@ -38,8 +36,7 @@ export const PaymentStatusPage: React.FC = () => {
   const amountParam = searchParams.get('amount') || '149.00';
   const currencyParam = searchParams.get('currency') || 'EUR';
 
-  const [isVerifying, setIsVerifying] = useState(status === 'processing');
-  const [countdown, setCountdown] = useState(10);
+  const [, setIsVerifying] = useState(status === 'processing');
 
   const getDashboardPath = () => {
     if (role === 'admin') return '/dashboard/admin';

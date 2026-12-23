@@ -8,7 +8,7 @@ export async function performVisionOCR(dataUrl: string, fileName?: string): Prom
   const ocrPrompt = "Vous êtes un module OCR juridique d élite. Transcrivez INTÉGRALEMENT tout le texte visible dans ce document numérisé (lettres, chiffres, dates, montants en euros, noms, articles de loi, signatures). Ne faites aucun résumé : restituez fidèlement le texte intégral avec les sauts de ligne appropriés.";
 
   const base64Data = dataUrl.split(",")[1] || "";
-  let rawMime = (dataUrl.split(";")[0] || "").replace("data:", "").toLowerCase() || "image/jpeg";
+  const rawMime = (dataUrl.split(";")[0] || "").replace("data:", "").toLowerCase() || "image/jpeg";
   const validMimes = ["image/jpeg", "image/png", "image/gif", "image/webp"];
   const mimeType = validMimes.includes(rawMime) ? rawMime : "image/jpeg";
 
@@ -287,7 +287,7 @@ export function isValidHumanText(text: string): boolean {
   if (tokens.length > 10 && alphaTokens.length / tokens.length < 0.20) return false;
 
   // 6. Reject PDF binary streams that survived decompression (high symbol/slash density)
-  const symbolCount = (trimmed.match(/[\/\\<>()[\]{}%@#^*~`|]/g) || []).length;
+  const symbolCount = (trimmed.match(/[/\\<>()[\]{}%@#^*~`|]/g) || []).length;
   if (symbolCount / trimmed.length > 0.30) return false;
 
   return true;
@@ -417,6 +417,7 @@ export async function extractTextFromPDFBuffer(buffer: ArrayBuffer): Promise<str
 export function sanitizeExtractedText(text: string): string {
   if (!text) return '';
   return text
+    // eslint-disable-next-line no-control-regex -- suppression intentionnelle des caractères de contrôle PDF
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ' ')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')

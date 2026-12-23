@@ -351,7 +351,7 @@ const isSessionInProgress = (room: Classroom): boolean => {
     const now = new Date();
     
     return now >= startDate && now <= endDate;
-  } catch (e) {
+  } catch {
     return false;
   }
 };
@@ -366,7 +366,7 @@ const isSessionUpcoming = (room: Classroom): boolean => {
     const startDate = new Date(Number(year), Number(month) - 1, Number(day), Number(hours), Number(minutes));
     
     return new Date() < startDate;
-  } catch (e) {
+  } catch {
     return true;
   }
 };
@@ -403,7 +403,7 @@ const getEmbedUrl = (url: string): string => {
     return `https://www.youtube.com/embed/${ytMatch[1]}`;
   }
   
-  // eslint-disable-next-line no-useless-escape
+   
   const vimeoMatch = cleanUrl.match(/(?:vimeo\.com\/|player\.vimeo\.com\/video\/)([0-9]+)/i);
   if (vimeoMatch && vimeoMatch[1]) {
     return `https://player.vimeo.com/video/${vimeoMatch[1]}`;

@@ -15,7 +15,7 @@ export function fixUtf8Encoding(text: string): string {
     .replace(/Ã¨/g, 'è')
     .replace(/Ãª/g, 'ê')
     .replace(/Ã«/g, 'ë')
-    .replace(/Ã /g, 'à')
+    .replace(/Ã\u00A0/g, 'à')
     .replace(/Ã¢/g, 'â')
     .replace(/Ã®/g, 'î')
     .replace(/Ã¯/g, 'ï')

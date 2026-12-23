@@ -1078,48 +1078,7 @@ TEXTE DU CONTRAT :
     if llm_res and isinstance(llm_res, dict) and "clauses" in llm_res:
         return llm_res
 
-    # Heuristique Python si LLM non disponible
-    risk_clauses = []
-    text_lower = contract_text.lower()
-
-    if "résiliation" in text_lower:
-        risk_clauses.append({
-            "id": "clause_1",
-            "title": "Clause résolutoire unilatérale",
-            "excerpt": "Résiliation de plein droit et sans préavis...",
-            "risk": "Élevé",
-            "legalBasis": "Article 1225 du Code Civil (Conditions de mise en œuvre de la clause résolutoire)",
-            "analysis": "La clause ne prévoit pas de mise en demeure préalable suffisante, ce qui risque de créer un déséquilibre significatif.",
-            "recommendation": "Insérer un délai de préavis minimal de 15 à 30 jours avec notification par lettre recommandée avec AR.",
-            "suggestedRedline": "La résiliation ne pourra intervenir qu'après l'envoi d'une mise en demeure par lettre recommandée avec accusé de réception restée sans effet pendant un délai de trente (30) jours."
-        })
-
-    if "responsabilité" in text_lower:
-        risk_clauses.append({
-            "id": "clause_2",
-            "title": "Limitation globale de responsabilité",
-            "excerpt": "Le prestataire décline toute responsabilité pour les dommages indirects ou pertes d'exploitation...",
-            "risk": "Moyen",
-            "legalBasis": "Article 1170 du Code Civil (Clause privant de sa substance l'obligation essentielle)",
-            "analysis": "Une exonération trop large peut être réputée non écrite si elle vide de sa portée l'obligation principale.",
-            "recommendation": "Plafonner la responsabilité au montant des prestations payées sur les 12 derniers mois plutôt qu'une exclusion totale.",
-            "suggestedRedline": "La responsabilité cumulée sera expressément plafonnée au montant effectif perçu au titre des douze (12) derniers mois précédant le sinistre, sauf dol ou faute lourde."
-        })
-
-    return {
-        "score": 82,
-        "contractType": contract_type or "Contrat de Prestation / Commercial",
-        "summary": "Analyse contractuelle exécutée par l'algorithme Python France Justice. Contrat globalement exploitable avec 2 clauses sensibles nécessitant un rééquilibrage préventif.",
-        "riskLevel": "Modéré",
-        "clauses": risk_clauses,
-        "missingProtections": [
-            "Clause de médiation préalable obligatoire avant toute action contentieuse (MARD)",
-            "Clause de force majeure précisant les cas d'imprévisibilité et d'exonération temporaire",
-            "Clause de conformité RGPD sur le traitement des données à caractère personnel"
-        ],
-        "generalRecommendations": [
-            "Noter expressément l'accord sur les délais de règlement (Article L441-10 du Code de Commerce)",
-            "Annexer les conditions générales de vente ou d'achat signées",
-            "Prévoir une clause d'attribution de juridiction claire et réciproque"
-        ]
-    }
+    # Aucun repli heuristique : les extraits de clauses fabriqués à partir de mots-clés
+    # ne correspondent pas au document réel. On renvoie une erreur pour que le frontend
+    # bascule sur le proxy IA universel (Groq → Gemini → OpenAI → Anthropic).
+    raise RuntimeError("Moteur LLM indisponible pour l'analyse contractuelle")

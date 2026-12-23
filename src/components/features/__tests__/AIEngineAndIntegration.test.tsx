@@ -2,7 +2,6 @@
  * Tests unitaires & d'intégration — Moteur IA, Gemini, LegalAIDiagnostic
  * Couvre : engine.ts, gemini.ts (chatWithAI), LegalAIDiagnostic.tsx
  */
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ─── MOCKS ───────────────────────────────────────────────────────────────────
