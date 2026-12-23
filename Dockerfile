@@ -31,7 +31,9 @@ ENV VITE_OPENAI_API_KEY=$VITE_OPENAI_API_KEY
 ENV VITE_ANTHROPIC_API_KEY=$VITE_ANTHROPIC_API_KEY
 ENV VITE_GROQ_API_KEY=$VITE_GROQ_API_KEY
 
-# Build production bundle
+# Build production bundle — heap Node augmenté (le bundle dépasse 450 kB gzippé
+# et Vite peut dépasser la limite mémoire par défaut des builders CI)
+ENV NODE_OPTIONS=--max-old-space-size=6144
 RUN npm run build
 
 # ─────────────────────────────────────────────────────────────────────────────
