@@ -767,7 +767,7 @@ def _stream_provider_events(provider, prompt, system_prompt, formatted_history, 
                                 'messages': [
                                     {'role': 'system', 'content': system_prompt},
                                     *formatted_history,
-                                    {'role': 'user', 'content': prompt},
+                                    {'role': 'user', 'content': _format_groq_prompt(prompt)},
                                 ],
                                 'temperature': 0.25,
                                 'max_tokens': 8000,
